@@ -1,0 +1,30 @@
+# ==============================================================================
+# Benchmark Dataset & Noise Injection Configuration
+# ==============================================================================
+
+noise_injection:
+  noise_rates: [0.05, 0.10, 0.20]
+  noise_types:
+    - "uniform_random"
+    - "class_conditional"
+    - "boundary_targeted"
+  random_state: 42
+
+benchmark_datasets:
+  - name: "synthetic_classification"
+    n_samples: 2000
+    n_features: 20
+    n_informative: 15
+    n_classes: 2
+  - name: "covertype_sample"
+    source: "sklearn"
+  - name: "credit_card_sample"
+    source: "openml"
+
+simulation:
+  human_budgets: [0.05, 0.10, 0.20]  # Review budget percentages
+  strategies:
+    - "priority_ranking"
+    - "random_review"
+    - "uncertainty_only"
+    - "outlier_only"

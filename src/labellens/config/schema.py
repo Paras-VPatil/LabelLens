@@ -1,0 +1,55 @@
+"""
+Configuration schemas for LabelLens.
+"""
+
+from typing import Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+class IngestionConfig(BaseModel):
+    imputation_strategy_numeric: str = "median"
+    imputation_strategy_categorical: str = "most_frequent"
+    scaling: str = "standard"
+    encoding: str = "onehot"
+
+
+class ModelConfig(BaseModel):
+    name: str
+    type: str
+    params: Dict = Field(default_factory=dict)
+
+
+class BaselineConfig(BaseModel):
+    models: List[ModelConfig] = Field(default_factory=list)
+
+
+class ScoringWeights(BaseModel):
+    uncertainty: float = 0.30
+    neighborhood: float = 0.30
+    ensemble: float = 0.25
+    outlierness: float = 0.15
+
+
+class ScoringConfig(BaseModel):
+    weights: ScoringWeights = Field(default_factory=ScoringWeights)
+    benefit_alpha: float = 1.0
+    cost_distance_metric: str = "cosine"
+    cost_epsilon: float = 1e-5
+
+
+class CorrectionConfig(BaseModel):
+    budget_rates: List[float] = Field(default_factory=lambda: [0.05, 0.10, 0.20])
+    auto_apply: bool = False
+    version_dir: str = "data/versions"
+
+
+class PipelineConfig(BaseModel):
+    name: str = "LabelLens_Adaptive_Prioritization"
+    random_state: int = 42
+    target_column: str = "target"
+    test_size: float = 0.2
+    n_folds: int = 5
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
+    baseline: BaselineConfig = Field(default_factory=BaselineConfig)
+    scoring: ScoringConfig = Field(default_factory=ScoringConfig)
+    correction: CorrectionConfig = Field(default_factory=CorrectionConfig)

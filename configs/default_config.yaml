@@ -1,0 +1,49 @@
+# ==============================================================================
+# LabelLens Default Configuration
+# ==============================================================================
+
+pipeline:
+  name: "LabelLens_Adaptive_Prioritization"
+  random_state: 42
+  target_column: "target"
+  test_size: 0.2
+  n_folds: 5
+
+ingestion:
+  imputation_strategy_numeric: "median"
+  imputation_strategy_categorical: "most_frequent"
+  scaling: "standard"  # standard, minmax, robust, none
+  encoding: "onehot"   # onehot, target, ordinal
+
+baseline:
+  models:
+    - name: "logistic_regression"
+      type: "linear"
+      params:
+        max_iter: 1000
+    - name: "random_forest"
+      type: "tree_ensemble"
+      params:
+        n_estimators: 100
+        n_jobs: -1
+    - name: "xgboost"
+      type: "boosting"
+      params:
+        n_estimators: 100
+        learning_rate: 0.1
+        eval_metric: "logloss"
+
+scoring:
+  weights:
+    uncertainty: 0.30
+    neighborhood: 0.30
+    ensemble: 0.25
+    outlierness: 0.15
+  benefit_alpha: 1.0
+  cost_distance_metric: "cosine"
+  cost_epsilon: 1e-5
+
+correction:
+  budget_rates: [0.05, 0.10, 0.20]
+  auto_apply: false
+  version_dir: "data/versions"
