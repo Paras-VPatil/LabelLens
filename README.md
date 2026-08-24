@@ -169,6 +169,11 @@ pip install -e .
 pytest tests/ -v
 ```
 
+### Running Baseline Modeling & OOF Probability Engine (TASK-002)
+```bash
+python scripts/run_baseline.py
+```
+
 ### Running the End-to-End Pipeline
 ```python
 import pandas as pd
