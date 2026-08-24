@@ -1,10 +1,29 @@
 """
-Module 2: Baseline Modeling & Out-Of-Fold Estimation (Owner: Paras).
-Trains diverse models (LogReg, Random Forest, XGBoost) and produces out-of-fold
-predicted class probability matrices P(Y|X).
+Baseline modeling package compatibility layer.
 """
 
-from labellens.baseline.models import get_baseline_models
-from labellens.baseline.oof_estimator import OutOfFoldEstimator
+from labellens.baseline.models import (
+    build_logistic_regression,
+    build_random_forest,
+    build_xgboost,
+    get_baseline_models,
+    resolve_model_name,
+)
+from labellens.baseline.oof_estimator import (
+    OutOfFoldEstimator,
+    validate_oof_probabilities,
+    compute_model_metrics,
+)
+from labellens.modeling.baseline import run_baseline
 
-__all__ = ["get_baseline_models", "OutOfFoldEstimator"]
+__all__ = [
+    "build_logistic_regression",
+    "build_random_forest",
+    "build_xgboost",
+    "get_baseline_models",
+    "resolve_model_name",
+    "OutOfFoldEstimator",
+    "validate_oof_probabilities",
+    "compute_model_metrics",
+    "run_baseline",
+]
