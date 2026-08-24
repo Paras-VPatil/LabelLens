@@ -5,6 +5,16 @@ Calculates Expected Correction Benefit, Review Cost Estimation, and fuses into T
 
 from labellens.prioritization.benefit_model import ExpectedBenefitModel
 from labellens.prioritization.cost_estimator import ReviewCostEstimator
-from labellens.prioritization.priority_engine import PriorityRankingEngine
+from labellens.prioritization.priority_engine import (
+    PriorityRankingEngine,
+    fuse_scores,
+    calculate_priority,
+)
 
-__all__ = ["ExpectedBenefitModel", "ReviewCostEstimator", "PriorityRankingEngine"]
+__all__ = [
+    "ExpectedBenefitModel",
+    "ReviewCostEstimator",
+    "PriorityRankingEngine",
+    "fuse_scores",
+    "calculate_priority",
+]
