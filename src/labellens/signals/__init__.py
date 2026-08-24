@@ -18,7 +18,11 @@ from labellens.signals.signal_c_ensemble import (
     EnsembleDisagreementSignal,
     compute_disagreement_signal,
 )
-from labellens.signals.signal_d_outlierness import OutliernessSignal
+from labellens.signals.signal_d_outlierness import (
+    OutliernessSignal,
+    compute_outlierness_signal,
+    save_signal_d_artifacts,
+)
 from labellens.signals.signal_extractor import SignalExtractor
 
 __all__ = [
@@ -33,5 +37,8 @@ __all__ = [
     "EnsembleDisagreementSignal",
     "compute_disagreement_signal",
     "OutliernessSignal",
+    "compute_outlierness_signal",
+    "save_signal_d_artifacts",
     "SignalExtractor",
 ]
+
