@@ -70,7 +70,11 @@ class LabelLensPipeline:
         # Week 3: Prioritization & Ranking
         self.logger.info("[Week 3] Computing Benefit-Cost trade-offs and Top-K queue...")
         ranked_queue = self.priority_engine.rank_candidates(
-            X=X_clean, y=y_clean, signals_dict=signals_dict
+            X=X_clean,
+            y=y_clean,
+            signals_dict=signals_dict,
+            oof_probs=oof_probs,
+            baseline_metrics=base_eval,
         )
 
         self.logger.info("Pipeline execution completed successfully.")

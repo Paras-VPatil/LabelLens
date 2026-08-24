@@ -44,6 +44,8 @@ class PriorityRankingEngine:
         X: np.ndarray,
         y: np.ndarray,
         signals_dict: Dict[str, np.ndarray],
+        oof_probs: Optional[np.ndarray] = None,
+        baseline_metrics: Optional[Dict[str, Any]] = None,
         top_k: Optional[int] = None,
     ) -> pd.DataFrame:
         """Produce the prioritized Top-K human review queue.
@@ -55,7 +57,16 @@ class PriorityRankingEngine:
         """
         n_samples = len(y)
         fused_error_score = self.fuse_signals(signals_dict)
-        benefits = self.benefit_model.compute_benefit(p_wrong=fused_error_score)
+        if oof_probs is not None:
+            benefits = self.benefit_model.compute_expected_benefit(
+                X=X,
+                y=y,
+                oof_probs=oof_probs,
+                signals_dict=signals_dict,
+                baseline_metrics=baseline_metrics,
+            )
+        else:
+            benefits = self.benefit_model.compute_benefit(p_wrong=fused_error_score)
         costs = self.cost_estimator.compute_cost(X=X, y=y)
 
         priority_scores = benefits / (costs + 1e-8)
