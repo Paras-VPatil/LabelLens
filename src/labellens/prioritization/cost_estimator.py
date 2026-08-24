@@ -1,29 +1,35 @@
 """
-Review Cost Estimation Heuristic (Owner: Sarthak).
-Computes human review difficulty based on class-distance metric, boundary ambiguity & sample density.
+Review Cost Estimation Wrapper (Owner: Sarthak).
+Delegates to labellens.scoring.review_cost.compute_review_cost.
 """
 
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 import numpy as np
-from sklearn.metrics.pairwise import euclidean_distances
+from labellens.scoring.review_cost import compute_review_cost
 
 
 class ReviewCostEstimator:
-    """Estimates human cognitive review cost C_i based on geometric proximity to decision boundary."""
+    """Estimates human cognitive review cost C_i based on geometric boundary ambiguity and class complexity."""
 
-    def __init__(self, metric: str = "euclidean", epsilon: float = 1e-4):
+    def __init__(
+        self,
+        metric: str = "euclidean",
+        epsilon: float = 1e-6,
+        ambiguity_weight: float = 0.7,
+        class_complexity_weight: float = 0.3,
+    ):
         self.metric = metric
         self.epsilon = epsilon
+        self.ambiguity_weight = ambiguity_weight
+        self.class_complexity_weight = class_complexity_weight
 
     def compute_cost(
         self,
         X: np.ndarray,
         y: np.ndarray,
-        profiling_info: Dict[str, Any] = None,
+        profiling_info: Optional[Dict[str, Any]] = None,
     ) -> np.ndarray:
-        """Compute estimated review cost C in R^N.
-
-        Samples near ambiguous decision boundaries or in sparse regions require higher cognitive effort.
+        """Compute estimated review cost vector C of shape (N,).
 
         Args:
             X: Standardized feature matrix (N, D).
@@ -31,26 +37,14 @@ class ReviewCostEstimator:
             profiling_info: Metadata dictionary from ingestion profiling.
 
         Returns:
-            Cost vector C of shape (N,), where C_i >= 1.0.
+            Positive cost vector C of shape (N,) with float64 dtype.
         """
-        unique_classes = np.unique(y)
-        class_centroids = {c: np.mean(X[y == c], axis=0) for c in unique_classes}
-
-        costs = np.zeros(len(y))
-
-        for idx, (x_i, label) in enumerate(zip(X, y)):
-            # Distance to same-class centroid
-            dist_own = np.linalg.norm(x_i - class_centroids[label])
-
-            # Distance to closest other-class centroid
-            dist_other = min(
-                np.linalg.norm(x_i - class_centroids[c])
-                for c in unique_classes
-                if c != label
-            )
-
-            # Boundary ambiguity: ratio of own-distance to other-distance
-            boundary_difficulty = (dist_own + self.epsilon) / (dist_other + self.epsilon)
-            costs[idx] = 1.0 + np.log1p(boundary_difficulty)
-
+        costs, _ = compute_review_cost(
+            X,
+            y,
+            metadata=profiling_info,
+            ambiguity_weight=self.ambiguity_weight,
+            class_complexity_weight=self.class_complexity_weight,
+            epsilon=self.epsilon,
+        )
         return costs

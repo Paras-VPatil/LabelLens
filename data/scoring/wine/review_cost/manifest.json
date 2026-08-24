@@ -1,0 +1,22 @@
+{
+  "dataset_name": "wine",
+  "sample_count": 178,
+  "feature_count": 13,
+  "class_count": 3,
+  "ambiguity_weight": 0.7,
+  "class_complexity_weight": 0.3,
+  "normalized_ambiguity_weight": 0.7,
+  "normalized_class_complexity_weight": 0.3,
+  "epsilon": 1e-06,
+  "centroid_distance_summary_statistics": {
+    "min_nearest_centroid_distance": 3.5701589902173114,
+    "max_nearest_centroid_distance": 3.988522780008446,
+    "mean_nearest_centroid_distance": 3.7096135868143563,
+    "std_nearest_centroid_distance": 0.1972185818428097
+  },
+  "review_cost_min": 0.13399111825448248,
+  "review_cost_max": 0.7057281595879265,
+  "review_cost_mean": 0.4737144703029693,
+  "review_cost_std": 0.15224389398843186,
+  "artifact_version": "labellens-v0.1.0"
+}

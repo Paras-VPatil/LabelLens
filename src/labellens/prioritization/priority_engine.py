@@ -3,7 +3,7 @@ Score Fusion & Priority Ranking Engine (Owner: Paras).
 Fuses normalized signals into an aggregate Error Score, and ranks candidate samples via Priority = Benefit / Cost.
 """
 
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 from labellens.prioritization.benefit_model import ExpectedBenefitModel

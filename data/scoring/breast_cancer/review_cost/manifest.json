@@ -1,0 +1,22 @@
+{
+  "dataset_name": "breast_cancer",
+  "sample_count": 569,
+  "feature_count": 30,
+  "class_count": 2,
+  "ambiguity_weight": 0.7,
+  "class_complexity_weight": 0.3,
+  "normalized_ambiguity_weight": 0.7,
+  "normalized_class_complexity_weight": 0.3,
+  "epsilon": 1e-06,
+  "centroid_distance_summary_statistics": {
+    "min_nearest_centroid_distance": 6.041826381335825,
+    "max_nearest_centroid_distance": 6.041826381335825,
+    "mean_nearest_centroid_distance": 6.041826381335825,
+    "std_nearest_centroid_distance": 0.0
+  },
+  "review_cost_min": 0.12250426600552644,
+  "review_cost_max": 0.49487260740050815,
+  "review_cost_mean": 0.24763275610840402,
+  "review_cost_std": 0.060202664709746466,
+  "artifact_version": "labellens-v0.1.0"
+}
