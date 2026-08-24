@@ -6,6 +6,9 @@ from abc import ABC, abstractmethod
 import numpy as np
 
 
+from labellens.signals.signal_utils import normalize_01
+
+
 class BaseSignal(ABC):
     """Abstract base class for all error detection signals."""
 
@@ -26,8 +29,4 @@ class BaseSignal(ABC):
     @staticmethod
     def min_max_normalize(scores: np.ndarray) -> np.ndarray:
         """Min-max normalize score vector into [0, 1] range."""
-        s_min = np.min(scores)
-        s_max = np.max(scores)
-        if np.isclose(s_max, s_min):
-            return np.zeros_like(scores)
-        return (scores - s_min) / (s_max - s_min)
+        return normalize_01(scores)
