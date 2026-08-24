@@ -179,6 +179,11 @@ python scripts/run_baseline.py
 python scripts/run_signals.py
 ```
 
+### Running Expected Correction Benefit Model (TASK 3.1)
+```bash
+python scripts/benchmark_benefit.py
+```
+
 ### Running the End-to-End Pipeline
 ```python
 import pandas as pd
