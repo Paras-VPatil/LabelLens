@@ -20,7 +20,11 @@ class ModelConfig(BaseModel):
 
 
 class BaselineConfig(BaseModel):
-    models: List[ModelConfig] = Field(default_factory=list)
+    n_splits: int = 5
+    random_state: int = 42
+    models: List[str] = Field(default_factory=lambda: ["lr", "rf", "xgb"])
+    ensemble_method: str = "mean"
+    model_configs: List[ModelConfig] = Field(default_factory=list)
 
 
 class ScoringWeights(BaseModel):
