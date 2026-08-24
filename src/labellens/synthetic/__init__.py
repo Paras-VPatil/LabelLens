@@ -1,9 +1,21 @@
 """
-Benchmark Dataset Generator & Synthetic Noise Injections (Owner: Samruddhi).
-Injects controlled label noise at 5%, 10%, and 20% with exact ground-truth error tracking.
+Benchmark Dataset Generator & Synthetic Noise Injections (TASK-003).
 """
 
-from labellens.synthetic.noise_generator import LabelNoiseInjector
-from labellens.synthetic.benchmark_suites import BenchmarkSuiteGenerator
+from labellens.synthetic.noise_generator import (
+    LabelNoiseInjector,
+    create_corrupted_benchmark,
+)
+from labellens.synthetic.benchmark_suites import (
+    BenchmarkSuiteGenerator,
+    save_benchmark_artifacts,
+    generate_dataset_benchmarks,
+)
 
-__all__ = ["LabelNoiseInjector", "BenchmarkSuiteGenerator"]
+__all__ = [
+    "create_corrupted_benchmark",
+    "save_benchmark_artifacts",
+    "generate_dataset_benchmarks",
+    "LabelNoiseInjector",
+    "BenchmarkSuiteGenerator",
+]
