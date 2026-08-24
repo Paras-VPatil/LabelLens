@@ -174,6 +174,11 @@ pytest tests/ -v
 python scripts/run_baseline.py
 ```
 
+### Running Detection Signals A & C Extraction (TASK-003)
+```bash
+python scripts/run_signals.py
+```
+
 ### Running the End-to-End Pipeline
 ```python
 import pandas as pd
