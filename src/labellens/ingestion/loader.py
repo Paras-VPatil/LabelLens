@@ -63,15 +63,16 @@ class DataLoader:
                 "marital-status", "occupation", "relationship", "race", "sex",
                 "capital-gain", "capital-loss", "hours-per-week", "native-country", "income"
             ]
-            raw_path = Path("data/raw/adult/adult.data")
+            raw_path = Path(__file__).resolve().parents[3] / "data" / "raw" / "adult" / "adult.data"
             if not raw_path.exists():
-                raw_path = Path(r"c:\DSA CP\LabelLens\data\raw\adult\adult.data")
+                raw_path = Path("data/raw/adult/adult.data")
             return pd.read_csv(
                 raw_path,
                 header=None,
                 names=adult_cols,
                 skipinitialspace=True,
                 na_values=["?", " ?"],
+                engine="python",
             )
         else:
             raise ValueError(f"Unknown benchmark dataset: '{name}'. Supported: {self.BENCHMARK_DATASETS}")

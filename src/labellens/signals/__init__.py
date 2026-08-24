@@ -9,7 +9,11 @@ from labellens.signals.signal_a_uncertainty import (
     UncertaintySignal,
     compute_uncertainty_signal,
 )
-from labellens.signals.signal_b_neighborhood import NeighborhoodDisagreementSignal
+from labellens.signals.neighborhood import (
+    NeighborhoodDisagreementSignal,
+    compute_neighborhood_disagreement,
+    save_signal_b_artifacts,
+)
 from labellens.signals.signal_c_ensemble import (
     EnsembleDisagreementSignal,
     compute_disagreement_signal,
@@ -24,6 +28,8 @@ __all__ = [
     "UncertaintySignal",
     "compute_uncertainty_signal",
     "NeighborhoodDisagreementSignal",
+    "compute_neighborhood_disagreement",
+    "save_signal_b_artifacts",
     "EnsembleDisagreementSignal",
     "compute_disagreement_signal",
     "OutliernessSignal",

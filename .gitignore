@@ -38,6 +38,8 @@ data/processed/*
 !data/processed/.gitkeep
 data/benchmarks/*
 !data/benchmarks/.gitkeep
+data/signals/*
+!data/signals/.gitkeep
 data/versions/*
 !data/versions/.gitkeep
 artifacts/models/*
