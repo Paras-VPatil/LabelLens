@@ -1,20 +1,31 @@
 """
 Week 2: Detection Signals Module.
-Extracts normalized signal score vectors S_i in [0, 1]^N across 4 distinct analytical dimensions.
+Extracts normalized signal score vectors S_i in [0, 1]^N across distinct analytical dimensions.
 """
 
 from labellens.signals.base import BaseSignal
-from labellens.signals.signal_a_uncertainty import UncertaintySignal
+from labellens.signals.signal_utils import normalize_01, validate_signal_vector
+from labellens.signals.signal_a_uncertainty import (
+    UncertaintySignal,
+    compute_uncertainty_signal,
+)
 from labellens.signals.signal_b_neighborhood import NeighborhoodDisagreementSignal
-from labellens.signals.signal_c_ensemble import EnsembleDisagreementSignal
+from labellens.signals.signal_c_ensemble import (
+    EnsembleDisagreementSignal,
+    compute_disagreement_signal,
+)
 from labellens.signals.signal_d_outlierness import OutliernessSignal
 from labellens.signals.signal_extractor import SignalExtractor
 
 __all__ = [
     "BaseSignal",
+    "normalize_01",
+    "validate_signal_vector",
     "UncertaintySignal",
+    "compute_uncertainty_signal",
     "NeighborhoodDisagreementSignal",
     "EnsembleDisagreementSignal",
+    "compute_disagreement_signal",
     "OutliernessSignal",
     "SignalExtractor",
 ]
