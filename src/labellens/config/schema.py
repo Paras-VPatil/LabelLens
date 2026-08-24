@@ -27,6 +27,24 @@ class BaselineConfig(BaseModel):
     model_configs: List[ModelConfig] = Field(default_factory=list)
 
 
+class UncertaintyConfig(BaseModel):
+    observed_label_weight: float = 0.50
+    entropy_weight: float = 0.25
+    margin_weight: float = 0.25
+    eps: float = 1e-15
+
+
+class DisagreementConfig(BaseModel):
+    hard_weight: float = 0.50
+    probability_weight: float = 0.50
+    distance_metric: str = "l1"
+
+
+class SignalsConfig(BaseModel):
+    uncertainty: UncertaintyConfig = Field(default_factory=UncertaintyConfig)
+    disagreement: DisagreementConfig = Field(default_factory=DisagreementConfig)
+
+
 class ScoringWeights(BaseModel):
     uncertainty: float = 0.30
     neighborhood: float = 0.30
@@ -55,5 +73,6 @@ class PipelineConfig(BaseModel):
     n_folds: int = 5
     ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     baseline: BaselineConfig = Field(default_factory=BaselineConfig)
+    signals: SignalsConfig = Field(default_factory=SignalsConfig)
     scoring: ScoringConfig = Field(default_factory=ScoringConfig)
     correction: CorrectionConfig = Field(default_factory=CorrectionConfig)
