@@ -1,0 +1,328 @@
+import React, { useState, useMemo, useCallback } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
+import {
+  useReactTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  flexRender,
+  getPaginationRowModel,
+} from '@tanstack/react-table'
+import { Search, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ListChecks, Filter } from 'lucide-react'
+import { Badge, Button, EmptyState, LoadingState, ErrorState, Card } from '../components/ui'
+import { useReviewQueue } from '../hooks/useReviewQueue'
+import { useJobs } from '../hooks/useJobs'
+import RecordReviewDetails from './RecordReviewDetails'
+
+const PRIORITY_OPTIONS = [
+  { value: '', label: 'All Priorities' },
+  { value: 'high', label: 'High' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'low', label: 'Low' },
+]
+
+const STATUS_OPTIONS = [
+  { value: '', label: 'All Statuses' },
+  { value: 'pending', label: 'Pending' },
+  { value: 'corrected', label: 'Corrected' },
+  { value: 'skipped', label: 'Skipped' },
+  { value: 'kept', label: 'Kept' },
+]
+
+const SortIcon = ({ column }) => {
+  if (!column.getIsSorted()) return <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" aria-hidden="true" />
+  return column.getIsSorted() === 'asc'
+    ? <ArrowUp className="w-3.5 h-3.5 text-primary-600" aria-hidden="true" />
+    : <ArrowDown className="w-3.5 h-3.5 text-primary-600" aria-hidden="true" />
+}
+
+function ReviewTable({ jobId }) {
+  const [search, setSearch] = useState('')
+  const [priorityFilter, setPriorityFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [page, setPage] = useState(1)
+  const [selectedRecord, setSelectedRecord] = useState(null)
+
+  const filters = useMemo(() => ({
+    search,
+    priority: priorityFilter,
+    status: statusFilter,
+  }), [search, priorityFilter, statusFilter])
+
+  const { records, total, totalPages, loading, error, refetch } = useReviewQueue(jobId, { ...filters, page })
+
+  const columns = useMemo(() => [
+    {
+      id: 'id',
+      header: 'Record ID',
+      accessorKey: 'id',
+      cell: ({ getValue }) => <span className="font-mono text-xs text-gray-600">{getValue()}</span>,
+    },
+    {
+      id: 'current_label',
+      header: 'Current Label',
+      accessorKey: 'current_label',
+      cell: ({ getValue }) => <span className="text-sm text-gray-900">{getValue()}</span>,
+    },
+    {
+      id: 'predicted_label',
+      header: 'Predicted Label',
+      accessorKey: 'predicted_label',
+      cell: ({ getValue }) => <span className="text-sm text-gray-500 italic">{getValue()}</span>,
+    },
+    {
+      id: 'confidence',
+      header: 'Confidence',
+      accessorKey: 'confidence',
+      cell: ({ getValue }) => {
+        const val = getValue()
+        const pct = Math.round(val * 100)
+        return (
+          <div className="flex items-center gap-2">
+            <div className="w-16 bg-gray-200 rounded-full h-1.5" aria-hidden="true">
+              <div className="bg-primary-500 h-1.5 rounded-full" style={{ width: `${pct}%` }} />
+            </div>
+            <span className="text-xs text-gray-600 tabular-nums">{pct}%</span>
+          </div>
+        )
+      },
+    },
+    // Dynamic signals — rendered from first record's signal list
+    {
+      id: 'top_signal',
+      header: 'Top Signal',
+      accessorFn: (row) => {
+        const flagged = row.signals?.filter((s) => s.flagged)
+        return flagged?.length > 0 ? flagged[0].name : '—'
+      },
+      cell: ({ getValue }) => <span className="text-xs text-gray-500">{getValue()}</span>,
+    },
+    {
+      id: 'priority_level',
+      header: 'Priority',
+      accessorKey: 'priority_level',
+      cell: ({ getValue }) => {
+        const v = getValue()
+        return <Badge variant={v}>{v}</Badge>
+      },
+    },
+    {
+      id: 'priority_score',
+      header: 'Score',
+      accessorKey: 'priority_score',
+      cell: ({ getValue }) => <span className="text-xs font-mono text-gray-600">{getValue().toFixed(3)}</span>,
+    },
+    {
+      id: 'status',
+      header: 'Status',
+      accessorKey: 'status',
+      cell: ({ getValue }) => <Badge variant={getValue()}>{getValue()}</Badge>,
+    },
+  ], [])
+
+  const table = useReactTable({
+    data: records,
+    columns,
+    manualPagination: true,
+    pageCount: totalPages,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  })
+
+  if (error) return <ErrorState message={error} onRetry={refetch} />
+
+  return (
+    <div className="space-y-4">
+      {/* Filters */}
+      <div className="flex flex-wrap gap-3 items-center">
+        <div className="relative flex-1 min-w-48">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
+          <input
+            type="search"
+            placeholder="Search by record ID or label..."
+            value={search}
+            onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Search records"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <Filter className="w-4 h-4 text-gray-400" aria-hidden="true" />
+          <select
+            value={priorityFilter}
+            onChange={(e) => { setPriorityFilter(e.target.value); setPage(1) }}
+            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Filter by priority"
+          >
+            {PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+          <select
+            value={statusFilter}
+            onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
+            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Filter by status"
+          >
+            {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </div>
+        <span className="text-sm text-gray-500 ml-auto">{total.toLocaleString()} records</span>
+      </div>
+
+      {/* Table */}
+      <div className="overflow-x-auto rounded-lg border border-gray-200">
+        <table className="min-w-full divide-y divide-gray-200" aria-label="Review queue">
+          <thead className="bg-gray-50">
+            {table.getHeaderGroups().map((hg) => (
+              <tr key={hg.id}>
+                {hg.headers.map((header) => (
+                  <th
+                    key={header.id}
+                    scope="col"
+                    className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap"
+                  >
+                    {header.column.getCanSort() ? (
+                      <button
+                        onClick={header.column.getToggleSortingHandler()}
+                        className="flex items-center gap-1.5 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 rounded"
+                      >
+                        {flexRender(header.column.columnDef.header, header.getContext())}
+                        <SortIcon column={header.column} />
+                      </button>
+                    ) : flexRender(header.column.columnDef.header, header.getContext())}
+                  </th>
+                ))}
+              </tr>
+            ))}
+          </thead>
+          <tbody className="bg-white divide-y divide-gray-100">
+            {loading ? (
+              Array.from({ length: 8 }).map((_, i) => (
+                <tr key={i}>
+                  {columns.map((_, j) => (
+                    <td key={j} className="px-4 py-3">
+                      <div className="h-3.5 bg-gray-200 rounded animate-pulse w-full" />
+                    </td>
+                  ))}
+                </tr>
+              ))
+            ) : records.length === 0 ? (
+              <tr>
+                <td colSpan={columns.length} className="py-12 text-center text-sm text-gray-500">
+                  No records match your filters.
+                </td>
+              </tr>
+            ) : (
+              table.getRowModel().rows.map((row) => (
+                <tr
+                  key={row.id}
+                  onClick={() => setSelectedRecord(row.original)}
+                  className="hover:bg-primary-50 cursor-pointer transition-colors"
+                  tabIndex={0}
+                  role="button"
+                  aria-label={`View details for record ${row.original.id}`}
+                  onKeyDown={(e) => e.key === 'Enter' && setSelectedRecord(row.original)}
+                >
+                  {row.getVisibleCells().map((cell) => (
+                    <td key={cell.id} className="px-4 py-3 whitespace-nowrap">
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pagination */}
+      <div className="flex items-center justify-between">
+        <p className="text-sm text-gray-500">
+          Page {page} of {totalPages}
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={page <= 1}
+            leftIcon={<ChevronLeft className="w-4 h-4" />}
+          >
+            Previous
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            disabled={page >= totalPages}
+            rightIcon={<ChevronRight className="w-4 h-4" />}
+          >
+            Next
+          </Button>
+        </div>
+      </div>
+
+      {/* Record detail modal */}
+      {selectedRecord && (
+        <RecordReviewDetails
+          record={selectedRecord}
+          jobId={jobId}
+          onClose={() => setSelectedRecord(null)}
+          onAction={() => { setSelectedRecord(null); refetch() }}
+        />
+      )}
+    </div>
+  )
+}
+
+function JobPickerForReview({ jobs }) {
+  const navigate = useNavigate()
+  const completed = jobs.filter((j) => j.status === 'completed')
+
+  if (completed.length === 0) {
+    return (
+      <EmptyState
+        icon={ListChecks}
+        title="No completed analyses"
+        description="Complete an analysis job to start reviewing label issues."
+        action={<Button onClick={() => navigate('/upload')}>Upload Dataset</Button>}
+      />
+    )
+  }
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-4">
+      <h2 className="text-xl font-bold text-gray-900">Select an Analysis to Review</h2>
+      {completed.map((job) => (
+        <Card
+          key={job.id}
+          className="hover:border-primary-300 cursor-pointer transition-colors"
+          onClick={() => navigate(`/review/${job.id}`)}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-sm font-semibold text-gray-900">{job.dataset_name}</p>
+              <p className="text-xs text-gray-500">{new Date(job.completed_at).toLocaleString()}</p>
+            </div>
+            <Badge variant="completed">Completed</Badge>
+          </div>
+        </Card>
+      ))}
+    </div>
+  )
+}
+
+export default function ReviewQueue() {
+  const { jobId } = useParams()
+  const { jobs, loading } = useJobs()
+
+  if (!jobId) {
+    if (loading) return <LoadingState />
+    return <JobPickerForReview jobs={jobs} />
+  }
+
+  return (
+    <div className="space-y-4">
+      <h2 className="text-xl font-bold text-gray-900">Review Queue</h2>
+      <ReviewTable jobId={jobId} />
+    </div>
+  )
+}

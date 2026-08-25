@@ -1,0 +1,128 @@
+import React from 'react'
+import { TrendingUp, TrendingDown, Minus, BarChart2, Info } from 'lucide-react'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, BarChart, Bar } from 'recharts'
+import { Card, CardHeader, EmptyState, LoadingState, ErrorState, Tooltip } from '../components/ui'
+import { useBenchmark } from '../hooks/useCorrections'
+import { useJobs } from '../hooks/useJobs'
+
+const MetricRow = ({ name, before, after, delta }) => {
+  const deltaPct = (delta * 100).toFixed(2)
+  const positive = delta > 0
+  const Icon = delta > 0 ? TrendingUp : delta < 0 ? TrendingDown : Minus
+  const color = delta > 0 ? 'text-green-600' : delta < 0 ? 'text-red-600' : 'text-gray-500'
+  return (
+    <tr className="hover:bg-gray-50">
+      <td className="px-4 py-3 text-sm font-medium text-gray-900">{name}</td>
+      <td className="px-4 py-3 text-sm text-gray-600 tabular-nums">{(before * 100).toFixed(1)}%</td>
+      <td className="px-4 py-3 text-sm text-gray-900 font-semibold tabular-nums">{(after * 100).toFixed(1)}%</td>
+      <td className={`px-4 py-3 text-sm font-semibold tabular-nums ${color}`}>
+        <span className="flex items-center gap-1">
+          <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+          {positive ? '+' : ''}{deltaPct}%
+        </span>
+      </td>
+    </tr>
+  )
+}
+
+export default function Benchmark() {
+  const { jobs } = useJobs()
+  const completedJob = jobs.find((j) => j.status === 'completed')
+  const { benchmark, loading, error } = useBenchmark(completedJob?.id)
+
+  if (loading) return <LoadingState message="Loading benchmark data..." />
+  if (error) return <ErrorState message={error} />
+
+  if (!benchmark) {
+    return (
+      <EmptyState
+        icon={BarChart2}
+        title="No benchmark data"
+        description="Apply corrections to a completed analysis to see before vs after model performance comparison here."
+      />
+    )
+  }
+
+  const budgetData = benchmark.budget_curves
+  const metricsData = benchmark.metrics_recovery
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-bold text-gray-900">Benchmark & Impact</h2>
+        <p className="text-sm text-gray-500 mt-0.5">
+          Downstream model performance before and after applying {benchmark.corrections_applied} label correction{benchmark.corrections_applied !== 1 ? 's' : ''}.
+        </p>
+        <p className="text-xs text-gray-400 mt-1">
+          Note: Results are based on empirical cross-validation on available data. Improvements may vary.
+        </p>
+      </div>
+
+      {/* Metrics table */}
+      <Card padding={false}>
+        <div className="px-5 py-4 border-b border-gray-200 flex items-center gap-2">
+          <h3 className="text-base font-semibold text-gray-900">Model Performance Comparison</h3>
+          <Tooltip content="Evaluated using 5-fold cross-validation on the corrected dataset." side="right">
+            <Info className="w-4 h-4 text-gray-400 cursor-help" aria-label="Info" />
+          </Tooltip>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full" aria-label="Before vs after metrics">
+            <thead className="bg-gray-50">
+              <tr>
+                {['Metric', 'Before', 'After', 'Change'].map((h) => (
+                  <th key={h} scope="col" className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100">
+              {metricsData.map((m) => <MetricRow key={m.name} {...m} />)}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+
+      {/* Budget curves */}
+      <Card>
+        <CardHeader
+          title="Priority Review vs Random Review"
+          subtitle="F1 Macro improvement as review budget increases"
+          action={
+            <Tooltip content="Shows how much F1 improves if you review records in priority order vs randomly. A larger gap means the priority ranking is more effective." side="left">
+              <Info className="w-4 h-4 text-gray-400 cursor-help" aria-label="Info" />
+            </Tooltip>
+          }
+        />
+        <div className="h-64">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={budgetData}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis dataKey="budget_pct" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} label={{ value: 'Review Budget (%)', position: 'insideBottom', offset: -2, fontSize: 11 }} />
+              <YAxis tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
+              <RechartsTooltip formatter={(v, n) => [`${(v * 100).toFixed(1)}%`, n]} />
+              <Legend />
+              <Line type="monotone" dataKey="priority_f1" name="Priority Review" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
+              <Line type="monotone" dataKey="random_f1" name="Random Review" stroke="#9ca3af" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3 }} />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+
+      {/* Bar chart comparison */}
+      <Card>
+        <CardHeader title="Metric Improvement" subtitle="Absolute improvement per metric after corrections" />
+        <div className="h-52">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={metricsData.map(m => ({ name: m.name, delta: parseFloat((m.delta * 100).toFixed(2)) }))} barSize={40}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+              <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+              <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} />
+              <RechartsTooltip formatter={(v) => [`+${v}%`, 'Improvement']} />
+              <Bar dataKey="delta" fill="#6366f1" radius={[4, 4, 0, 0]} name="Improvement" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+      </Card>
+    </div>
+  )
+}
