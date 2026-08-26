@@ -66,6 +66,16 @@ class DataLoader:
             raw_path = Path(__file__).resolve().parents[3] / "data" / "raw" / "adult" / "adult.data"
             if not raw_path.exists():
                 raw_path = Path("data/raw/adult/adult.data")
+            if not raw_path.exists():
+                root_zip = Path(__file__).resolve().parents[3] / "adult.zip"
+                if not root_zip.exists():
+                    root_zip = Path("adult.zip")
+                if root_zip.exists():
+                    import zipfile
+                    dest = raw_path.parent
+                    dest.mkdir(parents=True, exist_ok=True)
+                    with zipfile.ZipFile(root_zip, "r") as z:
+                        z.extractall(dest)
             return pd.read_csv(
                 raw_path,
                 header=None,
