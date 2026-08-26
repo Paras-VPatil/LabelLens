@@ -6,19 +6,21 @@ import { useJobs } from '../hooks/useJobs'
 
 export default function Corrections() {
   const { jobs } = useJobs()
-  const completedJob = jobs.find((j) => j.status === 'completed')
+  const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
+  const completedJob = jobList.find((j) => j.status === 'completed')
   const { corrections, total, loading, error, refetch } = useCorrections(completedJob?.id)
   const [search, setSearch] = useState('')
 
-  if (loading) return <LoadingState message="Loading correction history..." />
+  if (loading && completedJob?.id) return <LoadingState message="Loading correction history..." />
   if (error) return <ErrorState message={error} onRetry={refetch} />
 
-  const filtered = corrections.filter(
+  const safeCorrections = Array.isArray(corrections) ? corrections : []
+  const filtered = safeCorrections.filter(
     (c) =>
       !search ||
-      c.record_id.toLowerCase().includes(search.toLowerCase()) ||
-      c.original_label.toLowerCase().includes(search.toLowerCase()) ||
-      c.corrected_label.toLowerCase().includes(search.toLowerCase())
+      (c.record_id || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.original_label || '').toLowerCase().includes(search.toLowerCase()) ||
+      (c.corrected_label || '').toLowerCase().includes(search.toLowerCase())
   )
 
   return (

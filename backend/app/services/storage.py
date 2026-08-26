@@ -126,6 +126,21 @@ class StorageManager:
         with self._lock:
             return self._results.get(result_id)
 
+    # ------------------ Corrections Operations ------------------
+    def save_correction(self, job_id: str, correction: Dict[str, Any]):
+        with self._lock:
+            if not hasattr(self, "_corrections"):
+                self._corrections = {}
+            if job_id not in self._corrections:
+                self._corrections[job_id] = []
+            self._corrections[job_id].append(correction)
+
+    def get_corrections(self, job_id: str) -> List[Dict[str, Any]]:
+        with self._lock:
+            if not hasattr(self, "_corrections"):
+                self._corrections = {}
+            return self._corrections.get(job_id, [])
+
 
 # Global storage instance
 storage = StorageManager()

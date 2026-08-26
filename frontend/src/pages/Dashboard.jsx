@@ -11,26 +11,35 @@ const BAR_COLORS = { high: '#ef4444', medium: '#f59e0b', low: '#6366f1' }
 
 // Shows dashboard using the most recently completed job's results
 const DashboardContent = ({ jobs }) => {
-  const completedJobs = jobs.filter((j) => j.status === 'completed')
+  const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
+  const completedJobs = jobList.filter((j) => j.status === 'completed')
   const latestCompleted = completedJobs[0]
   const { results, loading: resultsLoading } = useResults(latestCompleted?.id)
 
-  const runningCount = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length
+  const runningCount = jobList.filter((j) => j.status === 'running' || j.status === 'queued').length
 
-  const summary = results?.summary
+  const summary = results?.summary || (results ? {
+    total_records: results.total_candidates || results.profile?.n_samples || 0,
+    suspicious_labels: results.ranked_queue?.length || 0,
+    high_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.7)?.length || 0,
+    medium_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.4 && r.priority_score < 0.7)?.length || 0,
+    low_priority: results.ranked_queue?.filter(r => r.priority_score < 0.4)?.length || 0,
+    review_pending: results.ranked_queue?.length || 0,
+    corrections_applied: 0,
+  } : null)
 
-  const labelQualityData = results
+  const labelQualityData = summary
     ? [
-        { name: 'Clean', value: summary.total_records - summary.suspicious_labels },
-        { name: 'Suspicious', value: summary.suspicious_labels },
+        { name: 'Clean', value: Math.max(0, (summary.total_records || 0) - (summary.suspicious_labels || 0)) },
+        { name: 'Suspicious', value: summary.suspicious_labels || 0 },
       ]
     : []
 
-  const priorityData = results
+  const priorityData = summary
     ? [
-        { name: 'High', count: summary.high_priority, fill: BAR_COLORS.high },
-        { name: 'Medium', count: summary.medium_priority, fill: BAR_COLORS.medium },
-        { name: 'Low', count: summary.low_priority, fill: BAR_COLORS.low },
+        { name: 'High', count: summary.high_priority || 0, fill: BAR_COLORS.high },
+        { name: 'Medium', count: summary.medium_priority || 0, fill: BAR_COLORS.medium },
+        { name: 'Low', count: summary.low_priority || 0, fill: BAR_COLORS.low },
       ]
     : []
 

@@ -11,7 +11,8 @@ export const useJobs = () => {
     setError(null)
     try {
       const data = await jobService.list()
-      setJobs(data)
+      const list = Array.isArray(data) ? data : (data?.jobs || [])
+      setJobs(list)
     } catch (err) {
       setError(err.message)
     } finally {

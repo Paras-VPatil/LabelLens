@@ -11,7 +11,8 @@ export const useDatasets = () => {
     setError(null)
     try {
       const data = await datasetService.list()
-      setDatasets(data)
+      const list = Array.isArray(data) ? data : (data?.datasets || [])
+      setDatasets(list)
     } catch (err) {
       setError(err.message)
     } finally {

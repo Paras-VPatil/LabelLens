@@ -275,7 +275,8 @@ function ReviewTable({ jobId }) {
 
 function JobPickerForReview({ jobs }) {
   const navigate = useNavigate()
-  const completed = jobs.filter((j) => j.status === 'completed')
+  const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
+  const completed = jobList.filter((j) => j.status === 'completed')
 
   if (completed.length === 0) {
     return (

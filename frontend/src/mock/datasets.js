@@ -45,7 +45,7 @@ export const uploadDataset = async (file, onProgress) => {
     await delay(150)
     onProgress?.(p)
   }
-  return {
+  const newDs = {
     id: `ds-${Date.now()}`,
     name: file.name.replace(/\.[^.]+$/, ''),
     filename: file.name,
@@ -57,6 +57,8 @@ export const uploadDataset = async (file, onProgress) => {
     uploaded_at: new Date().toISOString(),
     status: 'ready',
   }
+  MOCK_DATASETS.unshift(newDs)
+  return newDs
 }
 
 export const listDatasets = async () => { await delay(); return MOCK_DATASETS }

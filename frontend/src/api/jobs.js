@@ -5,7 +5,10 @@ export const createJob = async (datasetId, config = {}) =>
 
 export const getJob = async (jobId) => apiClient.get(`/api/jobs/${jobId}`)
 
-export const listJobs = async (params = {}) => apiClient.get('/api/jobs', { params })
+export const listJobs = async (params = {}) => {
+  const res = await apiClient.get('/api/jobs', { params })
+  return Array.isArray(res) ? res : (res?.jobs || [])
+}
 
 export const retryJob = async (jobId) => apiClient.post(`/api/jobs/${jobId}/retry`)
 

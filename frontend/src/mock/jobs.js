@@ -67,26 +67,29 @@ export const MOCK_JOBS = [
 export const createJob = async (datasetId) => {
   await delay(800)
   const ds = { 'ds-001': 'Adult Income Census', 'ds-002': 'Breast Cancer Wisconsin', 'ds-003': 'Wine Quality' }
-  return {
+  const newJob = {
     id: `job-${Date.now()}`,
+    job_id: `job-${Date.now()}`,
     dataset_id: datasetId,
-    dataset_name: ds[datasetId] || 'Unknown Dataset',
-    status: 'queued',
+    dataset_name: ds[datasetId] || 'Custom Uploaded Dataset',
+    status: 'running',
     created_at: new Date().toISOString(),
     completed_at: null,
-    current_step: null,
-    progress_pct: 0,
+    current_step: 'Running Baseline Models',
+    progress_pct: 50,
     steps: [
-      { id: 1, name: 'Dataset Validation', status: 'pending' },
-      { id: 2, name: 'Preparing Data', status: 'pending' },
-      { id: 3, name: 'Running Baseline Models', status: 'pending' },
+      { id: 1, name: 'Dataset Validation', status: 'completed' },
+      { id: 2, name: 'Preparing Data', status: 'completed' },
+      { id: 3, name: 'Running Baseline Models', status: 'running' },
       { id: 4, name: 'Computing Signals', status: 'pending' },
       { id: 5, name: 'Calculating Priority Scores', status: 'pending' },
       { id: 6, name: 'Preparing Results', status: 'pending' },
     ],
-    result_id: null,
+    result_id: 'res-001',
     error: null,
   }
+  MOCK_JOBS.unshift(newJob)
+  return newJob
 }
 
 export const getJob = async (jobId) => { await delay(400); return MOCK_JOBS.find((j) => j.id === jobId) || null }

@@ -13,7 +13,10 @@ export const uploadDataset = async (file, onProgress) => {
   })
 }
 
-export const listDatasets = async () => apiClient.get('/api/datasets')
+export const listDatasets = async () => {
+  const res = await apiClient.get('/api/datasets')
+  return Array.isArray(res) ? res : (res?.datasets || [])
+}
 
 export const getDataset = async (id) => apiClient.get(`/api/datasets/${id}`)
 

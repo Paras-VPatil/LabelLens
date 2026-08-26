@@ -18,6 +18,7 @@ class JobCreateResponse(BaseModel):
     """Response returned upon initiating a processing job."""
 
     job_id: str
+    id: Optional[str] = None
     status: str = "queued"
 
 

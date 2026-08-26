@@ -12,8 +12,10 @@ export const useCorrections = (jobId) => {
     setError(null)
     try {
       const res = await correctionService.list(jobId)
-      setCorrections(res.corrections)
-      setTotal(res.total)
+      const list = Array.isArray(res) ? res : (res?.corrections || [])
+      const count = typeof res?.total === 'number' ? res.total : list.length
+      setCorrections(list)
+      setTotal(count)
     } catch (err) {
       setError(err.message)
     } finally {

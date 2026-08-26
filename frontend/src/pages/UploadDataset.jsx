@@ -62,7 +62,8 @@ export default function UploadDataset() {
     setStage('starting')
     try {
       const job = await jobService.create(dataset.id)
-      navigate(`/jobs/${job.id}`)
+      const jobId = job.job_id || job.id
+      navigate(`/jobs/${jobId}`)
     } catch (e) {
       setError(e.message || 'Failed to start analysis.')
       setStage('ready')

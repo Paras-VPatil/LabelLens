@@ -27,10 +27,11 @@ const MetricRow = ({ name, before, after, delta }) => {
 
 export default function Benchmark() {
   const { jobs } = useJobs()
-  const completedJob = jobs.find((j) => j.status === 'completed')
+  const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
+  const completedJob = jobList.find((j) => j.status === 'completed')
   const { benchmark, loading, error } = useBenchmark(completedJob?.id)
 
-  if (loading) return <LoadingState message="Loading benchmark data..." />
+  if (loading && completedJob?.id) return <LoadingState message="Loading benchmark data..." />
   if (error) return <ErrorState message={error} />
 
   if (!benchmark) {
@@ -38,13 +39,13 @@ export default function Benchmark() {
       <EmptyState
         icon={BarChart2}
         title="No benchmark data"
-        description="Apply corrections to a completed analysis to see before vs after model performance comparison here."
+        description="Run an analysis job and apply corrections to see before vs after model performance comparison here."
       />
     )
   }
 
-  const budgetData = benchmark.budget_curves
-  const metricsData = benchmark.metrics_recovery
+  const budgetData = benchmark.budget_curves || []
+  const metricsData = benchmark.metrics_recovery || []
 
   return (
     <div className="space-y-6">
