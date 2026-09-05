@@ -1,17 +1,22 @@
 import React, { useState } from 'react'
-import { Search, CheckSquare, Download } from 'lucide-react'
-import { Badge, EmptyState, LoadingState, ErrorState, Card, CardHeader } from '../components/ui'
+import { Search, CheckSquare } from 'lucide-react'
+import { Badge, EmptyState, LoadingState, ErrorState } from '../components/ui'
 import { useCorrections } from '../hooks/useCorrections'
 import { useJobs } from '../hooks/useJobs'
 
 export default function Corrections() {
   const { jobs } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
-  const completedJob = jobList.find((j) => j.status === 'completed')
-  const { corrections, total, loading, error, refetch } = useCorrections(completedJob?.id)
+  const completedJobs = jobList.filter((j) => j.status === 'completed')
+  const [selectedJobId, setSelectedJobId] = useState('')
+
+  // pick the first completed job by default once jobs load
+  const jobId = selectedJobId || completedJobs[0]?.id
+
+  const { corrections, total, loading, error, refetch } = useCorrections(jobId)
   const [search, setSearch] = useState('')
 
-  if (loading && completedJob?.id) return <LoadingState message="Loading correction history..." />
+  if (loading && jobId) return <LoadingState message="Loading correction history..." />
   if (error) return <ErrorState message={error} onRetry={refetch} />
 
   const safeCorrections = Array.isArray(corrections) ? corrections : []
@@ -30,9 +35,27 @@ export default function Corrections() {
           <h2 className="text-xl font-bold text-gray-900">Correction History</h2>
           <p className="text-sm text-gray-500 mt-0.5">{total} correction{total !== 1 ? 's' : ''} applied</p>
         </div>
+        {completedJobs.length > 1 && (
+          <select
+            value={selectedJobId}
+            onChange={(e) => setSelectedJobId(e.target.value)}
+            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Select job"
+          >
+            {completedJobs.map((j) => (
+              <option key={j.id} value={j.id}>{j.dataset_name} — {new Date(j.completed_at).toLocaleString()}</option>
+            ))}
+          </select>
+        )}
       </div>
 
-      {corrections.length === 0 ? (
+      {!jobId ? (
+        <EmptyState
+          icon={CheckSquare}
+          title="No completed analyses"
+          description="Complete an analysis job to see correction history."
+        />
+      ) : safeCorrections.length === 0 ? (
         <EmptyState
           icon={CheckSquare}
           title="No corrections yet"
@@ -69,10 +92,10 @@ export default function Corrections() {
                 ) : filtered.map((c) => (
                   <tr key={c.id} className="hover:bg-gray-50">
                     <td className="px-4 py-3 font-mono text-xs text-gray-600">{c.record_id}</td>
-                    <td className="px-4 py-3 text-sm text-gray-600 line-through">{c.original_label}</td>
-                    <td className="px-4 py-3 text-sm font-medium text-gray-900">{c.corrected_label}</td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{new Date(c.corrected_at).toLocaleString()}</td>
-                    <td className="px-4 py-3 text-xs text-gray-500">{c.reviewer_id}</td>
+                    <td className="px-4 py-3 text-sm text-gray-600 line-through">{c.original_label || '—'}</td>
+                    <td className="px-4 py-3 text-sm font-medium text-gray-900">{c.corrected_label || '—'}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{c.corrected_at ? new Date(c.corrected_at).toLocaleString() : '—'}</td>
+                    <td className="px-4 py-3 text-xs text-gray-500">{c.reviewer_id || 'human'}</td>
                     <td className="px-4 py-3"><Badge variant={c.status}>{c.status}</Badge></td>
                   </tr>
                 ))}

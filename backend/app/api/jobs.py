@@ -10,8 +10,10 @@ Conforms to TASK 1 Contract:
   GET  /jobs/{job_id}/results -> Get final packaged results
 """
 
+import uuid
+from datetime import datetime
 from typing import Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Body, HTTPException, Query, status
 from backend.app.schemas.job import (
     JobCreateRequest,
     JobCreateResponse,
@@ -277,7 +279,7 @@ async def get_record_details(job_id: str, record_id: str):
 
 
 @router.post("/{job_id}/records/{record_id}/correct", summary="Apply Label Correction")
-async def apply_correction(job_id: str, record_id: str, payload: dict = None):
+async def apply_correction(job_id: str, record_id: str, payload: dict = Body(default=None)):
     """Log manual human correction."""
     p = payload or {}
     storage.save_correction(job_id, {
@@ -287,6 +289,7 @@ async def apply_correction(job_id: str, record_id: str, payload: dict = None):
         "corrected_label": p.get("new_label"),
         "original_label": p.get("original_label", "Unknown"),
         "reason": p.get("reason", "Manual correction"),
+        "reviewer_id": "human",
         "priority_score": 0.85,
         "corrected_at": datetime.utcnow().isoformat() + "Z",
     })

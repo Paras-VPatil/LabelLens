@@ -8,6 +8,12 @@ export const useCorrections = (jobId) => {
   const [error, setError] = useState(null)
 
   const fetchCorrections = useCallback(async () => {
+    if (!jobId) {
+      setCorrections([])
+      setTotal(0)
+      setLoading(false)
+      return
+    }
     setLoading(true)
     setError(null)
     try {

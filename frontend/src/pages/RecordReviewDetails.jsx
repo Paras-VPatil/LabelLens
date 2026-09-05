@@ -39,7 +39,7 @@ export default function RecordReviewDetails({ record, jobId, onClose, onAction }
     setErrorMsg('')
     try {
       if (type === 'correct') {
-        await reviewService.applyCorrection(jobId, record.id, { new_label: newLabel, reason: 'Human review' })
+        await reviewService.applyCorrection(jobId, record.id, { new_label: newLabel, original_label: record.current_label, reason: 'Human review' })
         setSuccessMsg(`Label corrected to "${newLabel}" successfully.`)
       } else if (type === 'keep') {
         await reviewService.keep(jobId, record.id)

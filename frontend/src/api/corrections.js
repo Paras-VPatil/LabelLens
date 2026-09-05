@@ -20,4 +20,3 @@ export const keepRecord = async (jobId, recordId) =>
 
 export const getBenchmark = async (jobId) =>
   apiClient.get(`/api/jobs/${jobId}/benchmark`)
-
