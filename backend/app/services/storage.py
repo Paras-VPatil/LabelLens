@@ -19,7 +19,43 @@ class StorageManager:
         self._datasets: Dict[str, DatasetModel] = {}
         self._jobs: Dict[str, JobModel] = {}
         self._results: Dict[str, Any] = {}
+        self._corrections: Dict[str, List[Dict[str, Any]]] = {}
+        self._state_file = settings.STORAGE_DIR / "state.json"
         self._initialize_builtins()
+        self._load_state()
+
+    def _persist_state(self):
+        try:
+            state_data = {
+                "datasets": {k: v.model_dump() for k, v in self._datasets.items()},
+                "jobs": {k: v.model_dump() for k, v in self._jobs.items()},
+                "results": self._results,
+                "corrections": self._corrections,
+            }
+            with open(self._state_file, "w", encoding="utf-8") as f:
+                json.dump(state_data, f, default=str)
+        except Exception:
+            pass
+
+    def _load_state(self):
+        if self._state_file.exists():
+            try:
+                with open(self._state_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    for k, v in data.get("datasets", {}).items():
+                        try:
+                            self._datasets[k] = DatasetModel(**v)
+                        except Exception:
+                            pass
+                    for k, v in data.get("jobs", {}).items():
+                        try:
+                            self._jobs[k] = JobModel(**v)
+                        except Exception:
+                            pass
+                    self._results.update(data.get("results", {}))
+                    self._corrections.update(data.get("corrections", {}))
+            except Exception:
+                pass
 
     def _initialize_builtins(self):
         """Pre-populate built-in datasets so they can be immediately used."""
@@ -81,6 +117,7 @@ class StorageManager:
     def save_dataset(self, dataset: DatasetModel) -> DatasetModel:
         with self._lock:
             self._datasets[dataset.id] = dataset
+            self._persist_state()
             return dataset
 
     def get_dataset(self, dataset_id: str) -> Optional[DatasetModel]:
@@ -95,6 +132,7 @@ class StorageManager:
         with self._lock:
             if dataset_id in self._datasets:
                 del self._datasets[dataset_id]
+                self._persist_state()
                 return True
             return False
 
@@ -102,6 +140,7 @@ class StorageManager:
     def save_job(self, job: JobModel) -> JobModel:
         with self._lock:
             self._jobs[job.id] = job
+            self._persist_state()
             return job
 
     def get_job(self, job_id: str) -> Optional[JobModel]:
@@ -121,6 +160,7 @@ class StorageManager:
     def save_results(self, result_id: str, results: Dict[str, Any]):
         with self._lock:
             self._results[result_id] = results
+            self._persist_state()
 
     def get_results(self, result_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
@@ -134,6 +174,7 @@ class StorageManager:
             if job_id not in self._corrections:
                 self._corrections[job_id] = []
             self._corrections[job_id].append(correction)
+            self._persist_state()
 
     def get_corrections(self, job_id: str) -> List[Dict[str, Any]]:
         with self._lock:

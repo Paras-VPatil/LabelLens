@@ -9,10 +9,11 @@ Conforms to TASK 1 Contract:
   POST /jobs/{job_id}/retry -> Retry job
   GET  /jobs/{job_id}/results -> Get final packaged results
 """
-
 import uuid
 from datetime import datetime
-from typing import Optional
+from typing import Optional, List, Dict, Any
+import numpy as np
+import pandas as pd
 from fastapi import APIRouter, Body, HTTPException, Query, status
 from backend.app.schemas.job import (
     JobCreateRequest,
@@ -22,6 +23,7 @@ from backend.app.schemas.job import (
     JobListResponse,
 )
 from backend.app.services.job_service import job_service
+from backend.app.services.dataset_service import dataset_service
 from backend.app.services.storage import storage
 
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
@@ -175,9 +177,25 @@ def _build_queue_records(job_id: str, results: dict) -> list:
     raw_queue = results.get("ranked_queue", [])
     corrections = {c.get("record_id"): c for c in storage.get_corrections(job_id)}
 
+    # Optional dataset lookup for rich raw features and true labels
+    df_raw = None
+    target_col = None
+    classes_list = results.get("classes", [])
+    job = job_service.get_job(job_id)
+    if job and job.dataset_id:
+        ds = dataset_service.get_dataset(job.dataset_id)
+        if ds:
+            target_col = ds.target_column
+            if not classes_list:
+                classes_list = ds.classes or []
+            try:
+                df_raw = dataset_service.load_dataframe(ds)
+            except Exception:
+                df_raw = None
+
     records = []
     for r in raw_queue:
-        s_idx = r.get("sample_index", 0)
+        s_idx = int(r.get("sample_index", 0))
         rec_id = f"rec-{s_idx}"
         corr = corrections.get(rec_id)
         status_val = corr.get("status", "pending") if corr else "pending"
@@ -190,18 +208,69 @@ def _build_queue_records(job_id: str, results: dict) -> list:
         sig_d = float(r.get("signal_d", 0.0))
 
         priority_level = "high" if p_score >= 0.7 else ("medium" if p_score >= 0.4 else "low")
-        obs_label = str(r.get("observed_label", ""))
-        pred_label = str(r.get("suggested_label", r.get("predicted_label", obs_label)))
+
+        # 1. Row features & raw actual label from dataset DataFrame if available
+        row_data = r.get("row_data") or {}
+        actual_label = r.get("actual_label")
+        if df_raw is not None and 0 <= s_idx < len(df_raw):
+            row_series = df_raw.iloc[s_idx]
+            if not actual_label and target_col and target_col in row_series:
+                actual_label = str(row_series[target_col])
+            if not row_data:
+                row_data = {
+                    str(k): (None if pd.isna(v) else (int(v) if isinstance(v, (np.integer, int)) else (round(float(v), 4) if isinstance(v, (np.floating, float)) else str(v))))
+                    for k, v in row_series.items() if k != target_col
+                }
+
+        obs_raw = str(r.get("observed_label", ""))
+        if not actual_label:
+            # Map numeric class index to class name if applicable
+            if obs_raw.isdigit() and classes_list and int(obs_raw) < len(classes_list):
+                actual_label = str(classes_list[int(obs_raw)])
+            else:
+                actual_label = obs_raw
+
+        # 2. Predicted label & confidence
+        pred_label = r.get("predicted_label")
+        if not pred_label or pred_label == obs_raw or (pred_label.isdigit() and classes_list):
+            oof_probs = results.get("oof_probs")
+            if oof_probs and s_idx < len(oof_probs):
+                pred_idx = int(np.argmax(oof_probs[s_idx]))
+                if pred_idx < len(classes_list):
+                    pred_label = str(classes_list[pred_idx])
+            elif r.get("suggested_label") and str(r.get("suggested_label")) != obs_raw:
+                pred_label = str(r.get("suggested_label"))
+            elif classes_list:
+                other_classes = [str(c) for c in classes_list if str(c) != actual_label]
+                pred_label = other_classes[0] if other_classes else actual_label
+            else:
+                pred_label = actual_label
+
+        confidence_val = float(r.get("confidence", max(0.1, round(1.0 - e_score, 3))))
+        class_probs = r.get("class_probabilities") or {}
+
+        # High priority is strictly for records where actual data and predicted data are DIFFERENT
+        is_mismatch = bool(actual_label and pred_label and actual_label != pred_label)
+        if is_mismatch:
+            priority_level = "high"
+        elif p_score >= 0.4 or e_score >= 0.5:
+            priority_level = "medium"
+        else:
+            priority_level = "low"
 
         rec = {
             "id": rec_id,
             "sample_index": s_idx,
-            "current_label": obs_label,
-            "observed_label": obs_label,
+            "actual_label": actual_label,
+            "current_label": actual_label,  # for backwards compatibility
+            "observed_label": actual_label,
             "predicted_label": pred_label,
+            "confidence": confidence_val,
+            "class_probabilities": class_probs,
+            "row_data": row_data,
+            "feature_preview": row_data,
             "priority": priority_level,
             "priority_level": priority_level,
-            "confidence": round(max(0.1, 1.0 - e_score), 3),
             "priority_score": round(p_score, 4),
             "error_score": round(e_score, 4),
             "expected_benefit": round(float(r.get("expected_benefit", 0.0)), 4),
@@ -215,6 +284,14 @@ def _build_queue_records(job_id: str, results: dict) -> list:
             ],
         }
         records.append(rec)
+
+    # Sort queue: High priority (label mismatches) first, then by priority score descending
+    records.sort(
+        key=lambda x: (
+            0 if x["priority"] == "high" else (1 if x["priority"] == "medium" else 2),
+            -x.get("priority_score", 0.0)
+        )
+    )
     return records
 
 

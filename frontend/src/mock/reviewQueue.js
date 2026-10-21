@@ -1,28 +1,41 @@
 const delay = (ms = 400) => new Promise((r) => setTimeout(r, ms))
 
-const generateRecord = (id, overrides = {}) => ({
-  id: `rec-${String(id).padStart(5, '0')}`,
-  record_index: id,
-  current_label: 'Class A',
-  predicted_label: 'Class B',
-  confidence: parseFloat((Math.random() * 0.6 + 0.4).toFixed(3)),
-  priority_score: parseFloat((Math.random()).toFixed(3)),
-  priority_level: ['high', 'medium', 'low'][Math.floor(Math.random() * 3)],
-  status: 'pending',
-  signals: [
-    { id: 'signal_a', name: 'Model Uncertainty', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.4 },
-    { id: 'signal_b', name: 'Neighborhood Disagreement', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.5 },
-    { id: 'signal_c', name: 'Ensemble Disagreement', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.5 },
-    { id: 'signal_d', name: 'Feature Outlierness', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.6 },
-  ],
-  feature_preview: {
-    'age': 38 + id % 30,
+const generateRecord = (id, overrides = {}) => {
+  const currentLabel = overrides.current_label || 'Class A'
+  const predictedLabel = overrides.predicted_label || 'Class B'
+  const confidence = parseFloat((Math.random() * 0.4 + 0.6).toFixed(3))
+  const features = {
+    'age': 38 + (id % 30),
     'education': ['Bachelors', 'Masters', 'HS-grad', 'Some-college'][id % 4],
     'hours_per_week': 40 + (id % 20),
     'occupation': ['Tech-support', 'Craft-repair', 'Sales', 'Exec-managerial'][id % 4],
-  },
-  ...overrides,
-})
+  }
+  return {
+    id: `rec-${String(id).padStart(5, '0')}`,
+    record_index: id,
+    actual_label: currentLabel,
+    current_label: currentLabel,
+    observed_label: currentLabel,
+    predicted_label: predictedLabel,
+    confidence,
+    priority_score: parseFloat((Math.random()).toFixed(3)),
+    priority_level: ['high', 'medium', 'low'][Math.floor(Math.random() * 3)],
+    status: 'pending',
+    class_probabilities: {
+      [predictedLabel]: confidence,
+      [currentLabel]: parseFloat((1 - confidence).toFixed(3)),
+    },
+    signals: [
+      { id: 'signal_a', name: 'Signal A (Uncertainty)', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.4 },
+      { id: 'signal_b', name: 'Signal B (Neighborhood)', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.5 },
+      { id: 'signal_c', name: 'Signal C (Ensemble)', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.5 },
+      { id: 'signal_d', name: 'Signal D (Outlierness)', value: parseFloat((Math.random()).toFixed(3)), flagged: Math.random() > 0.6 },
+    ],
+    row_data: features,
+    feature_preview: features,
+    ...overrides,
+  }
+}
 
 const HIGH_RECORDS = Array.from({ length: 40 }, (_, i) =>
   generateRecord(i + 1, {

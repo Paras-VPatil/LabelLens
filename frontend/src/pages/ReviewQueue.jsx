@@ -15,9 +15,9 @@ import RecordReviewDetails from './RecordReviewDetails'
 
 const PRIORITY_OPTIONS = [
   { value: '', label: 'All Priorities' },
-  { value: 'high', label: 'High' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'low', label: 'Low' },
+  { value: 'high', label: 'High Priority (Mismatches Only)' },
+  { value: 'medium', label: 'Medium Priority (Agreed Label)' },
+  { value: 'low', label: 'Low Priority' },
 ]
 
 const STATUS_OPTIONS = [
@@ -58,16 +58,25 @@ function ReviewTable({ jobId }) {
       cell: ({ getValue }) => <span className="font-mono text-xs text-gray-600">{getValue()}</span>,
     },
     {
-      id: 'current_label',
-      header: 'Current Label',
-      accessorKey: 'current_label',
-      cell: ({ getValue }) => <span className="text-sm text-gray-900">{getValue()}</span>,
+      id: 'actual_label',
+      header: 'Actual Label (Row)',
+      accessorFn: (row) => row.actual_label || row.current_label || '—',
+      cell: ({ getValue }) => <span className="text-sm font-semibold text-gray-900">{getValue()}</span>,
     },
     {
       id: 'predicted_label',
       header: 'Predicted Label',
       accessorKey: 'predicted_label',
-      cell: ({ getValue }) => <span className="text-sm text-gray-500 italic">{getValue()}</span>,
+      cell: ({ row, getValue }) => {
+        const pred = getValue() || '—'
+        const actual = row.original.actual_label || row.original.current_label
+        const isMismatch = actual && pred && actual !== pred
+        return (
+          <span className={`text-sm ${isMismatch ? 'font-semibold text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded' : 'text-gray-600'}`}>
+            {pred}
+          </span>
+        )
+      },
     },
     {
       id: 'confidence',

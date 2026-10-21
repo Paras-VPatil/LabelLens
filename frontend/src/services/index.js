@@ -14,13 +14,14 @@ import * as mockResults from '../mock/results'
 
 // Review Queue & Corrections
 import * as realCorrections from '../api/corrections'
+import * as realReviewQueue from '../api/results'
 import * as mockReviewQueue from '../mock/reviewQueue'
 import * as mockCorrections from '../mock/corrections'
 
 const d = USE_MOCK ? mockDatasets : realDatasets
 const j = USE_MOCK ? mockJobs : realJobs
 const r = USE_MOCK ? mockResults : realResults
-const q = USE_MOCK ? mockReviewQueue : realCorrections
+const q = USE_MOCK ? mockReviewQueue : realReviewQueue
 const c = USE_MOCK ? mockCorrections : realCorrections
 
 // Dataset Service

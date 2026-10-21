@@ -42,6 +42,9 @@ data/signals/*
 !data/signals/.gitkeep
 data/versions/*
 !data/versions/.gitkeep
+data/uploads/*
+!data/uploads/.gitkeep
+backend_storage/
 artifacts/models/*
 !artifacts/models/.gitkeep
 artifacts/reports/*

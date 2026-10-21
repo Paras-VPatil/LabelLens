@@ -8,6 +8,8 @@ import time
 import threading
 from datetime import datetime
 from typing import Optional, List, Dict, Any
+import numpy as np
+import pandas as pd
 
 from backend.app.models.job import JobModel, JobStatus, JobStage, JobStep
 from backend.app.services.storage import storage
@@ -207,6 +209,56 @@ class JobService:
                 oof_probs=oof_probs,
                 baseline_metrics=base_eval,
             )
+
+            # Enrich ranked_queue with actual row data, actual class names, and model predictions
+            class_names = [str(c) for c in getattr(preprocessor.label_encoder, "classes_", [])]
+            pred_indices = np.argmax(oof_probs, axis=1)
+            confidences = np.max(oof_probs, axis=1)
+
+            actual_labels_list = []
+            predicted_labels_list = []
+            confidences_list = []
+            row_data_list = []
+            class_probs_list = []
+
+            for idx_val in ranked_queue["sample_index"]:
+                idx = int(idx_val)
+                act = str(y_raw.iloc[idx] if hasattr(y_raw, "iloc") else y_raw[idx])
+                actual_labels_list.append(act)
+
+                p_idx = int(pred_indices[idx]) if idx < len(pred_indices) else 0
+                pred_label = class_names[p_idx] if p_idx < len(class_names) else str(p_idx)
+                predicted_labels_list.append(pred_label)
+
+                conf = float(confidences[idx]) if idx < len(confidences) else 0.5
+                confidences_list.append(round(conf, 4))
+
+                probs_dict = {}
+                if idx < len(oof_probs):
+                    for c_i, c_name in enumerate(class_names):
+                        if c_i < len(oof_probs[idx]):
+                            probs_dict[c_name] = round(float(oof_probs[idx][c_i]), 4)
+                class_probs_list.append(probs_dict)
+
+                row_dict = {}
+                if hasattr(X_raw, "iloc") and idx < len(X_raw):
+                    for col, val in X_raw.iloc[idx].items():
+                        if pd.isna(val):
+                            row_dict[str(col)] = "null"
+                        elif isinstance(val, (int, np.integer)):
+                            row_dict[str(col)] = int(val)
+                        elif isinstance(val, (float, np.floating)):
+                            row_dict[str(col)] = round(float(val), 4)
+                        else:
+                            row_dict[str(col)] = str(val)
+                row_data_list.append(row_dict)
+
+            ranked_queue["actual_label"] = actual_labels_list
+            ranked_queue["predicted_label"] = predicted_labels_list
+            ranked_queue["confidence"] = confidences_list
+            ranked_queue["row_data"] = row_data_list
+            ranked_queue["class_probabilities"] = class_probs_list
+
             self._update_step(job, 4, "completed", t0)
 
             # --- STEP 6: Preparing Results ---
@@ -235,11 +287,13 @@ class JobService:
                 "job_id": job_id,
                 "dataset_id": dataset.id,
                 "dataset_name": dataset.name,
+                "classes": class_names,
                 "analyzed_at": now_iso,
                 "created_at": now_iso,
                 "profile": profile_meta,
                 "baseline_metrics": base_eval,
                 "signals": {k: v.tolist() for k, v in signals_dict.items()},
+                "oof_probs": oof_probs.tolist(),
                 "ranked_queue": ranked_queue.to_dict(orient="records"),
                 "total_candidates": len(ranked_queue),
                 "summary": {
