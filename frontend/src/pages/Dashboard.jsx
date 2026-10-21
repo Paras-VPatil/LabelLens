@@ -18,15 +18,21 @@ const DashboardContent = ({ jobs }) => {
 
   const runningCount = jobList.filter((j) => j.status === 'running' || j.status === 'queued').length
 
-  const summary = results?.summary || (results ? {
-    total_records: results.total_candidates || results.profile?.n_samples || 0,
-    suspicious_labels: results.ranked_queue?.length || 0,
-    high_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.7)?.length || 0,
-    medium_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.4 && r.priority_score < 0.7)?.length || 0,
-    low_priority: results.ranked_queue?.filter(r => r.priority_score < 0.4)?.length || 0,
-    review_pending: results.ranked_queue?.length || 0,
-    corrections_applied: 0,
-  } : null)
+  const totalRecs = results?.summary?.total_records || results?.total_candidates || results?.profile?.n_samples || (results?.ranked_queue?.length || 0)
+  const highRecs = results?.summary?.high_priority ?? (results?.ranked_queue?.filter(r => (r.priority === 'high' || r.priority_level === 'high'))?.length ?? 0)
+  const medRecs = results?.summary?.medium_priority ?? (results?.ranked_queue?.filter(r => (r.priority === 'medium' || r.priority_level === 'medium'))?.length ?? 0)
+  const lowRecs = results?.summary?.low_priority ?? (results?.ranked_queue?.filter(r => (r.priority === 'low' || r.priority_level === 'low'))?.length ?? Math.max(0, totalRecs - highRecs - medRecs))
+  const suspiciousRecs = results?.summary?.suspicious_labels ?? (highRecs + medRecs)
+
+  const summary = results ? {
+    total_records: totalRecs,
+    suspicious_labels: suspiciousRecs,
+    high_priority: highRecs,
+    medium_priority: medRecs,
+    low_priority: lowRecs,
+    review_pending: results.summary?.review_pending ?? suspiciousRecs,
+    corrections_applied: results.summary?.corrections_applied ?? 0,
+  } : null
 
   const labelQualityData = summary
     ? [

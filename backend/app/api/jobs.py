@@ -170,6 +170,39 @@ async def get_job_results(job_id: str):
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Result data for job '{job_id}' not found.",
         )
+
+    # Dynamically synchronize summary & priority distribution with canonical queue records
+    records = _build_queue_records(job_id, results)
+    total_recs = len(records)
+    high_count = sum(1 for r in records if r.get("priority") == "high")
+    med_count = sum(1 for r in records if r.get("priority") == "medium")
+    low_count = sum(1 for r in records if r.get("priority") == "low")
+    suspicious_count = high_count + med_count
+    health_score = round(max(0.0, 1.0 - (suspicious_count / max(1, total_recs))), 3)
+
+    corrections = storage.get_corrections(job_id)
+    applied_count = sum(1 for c in corrections if c.get("status") == "applied")
+    pending_count = max(0, suspicious_count - applied_count)
+
+    results["summary"] = {
+        **(results.get("summary") or {}),
+        "total_records": total_recs,
+        "suspicious_labels": suspicious_count,
+        "high_priority": high_count,
+        "medium_priority": med_count,
+        "low_priority": low_count,
+        "health_score": health_score,
+        "review_pending": pending_count,
+        "corrections_applied": applied_count,
+    }
+    results["priority_distribution"] = [
+        {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+        {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+        {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
+    ]
+    results["ranked_queue"] = records
+    results["total_candidates"] = total_recs
+
     return results
 
 

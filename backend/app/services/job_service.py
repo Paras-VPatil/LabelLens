@@ -266,10 +266,28 @@ class JobService:
             self._update_step(job, 5, "running")
             # Compute UI summary metrics
             total_recs = profile_meta.get("n_samples", len(ranked_queue))
-            high_count = sum(1 for r in ranked_queue["priority_score"] if r >= 0.7)
-            med_count = sum(1 for r in ranked_queue["priority_score"] if 0.4 <= r < 0.7)
-            low_count = sum(1 for r in ranked_queue["priority_score"] if r < 0.4)
-            suspicious_count = len(ranked_queue)
+
+            priority_levels = []
+            for act, pred, p_sc, e_sc in zip(
+                actual_labels_list,
+                predicted_labels_list,
+                ranked_queue["priority_score"],
+                ranked_queue["error_score"],
+            ):
+                if act and pred and act != pred:
+                    priority_levels.append("high")
+                elif float(p_sc) >= 0.4 or float(e_sc) >= 0.5:
+                    priority_levels.append("medium")
+                else:
+                    priority_levels.append("low")
+
+            ranked_queue["priority"] = priority_levels
+            ranked_queue["priority_level"] = priority_levels
+
+            high_count = priority_levels.count("high")
+            med_count = priority_levels.count("medium")
+            low_count = priority_levels.count("low")
+            suspicious_count = high_count + med_count
             health_score = max(0.0, min(1.0, 1.0 - (suspicious_count / max(1, total_recs))))
 
             sig_a_flagged = sum(1 for v in signals_dict.get("signal_a", []) if v > 0.5)
@@ -308,9 +326,9 @@ class JobService:
                     "corrections_applied": 0,
                 },
                 "priority_distribution": [
-                    {"label": "High", "count": high_count, "pct": round(high_count / max(1, suspicious_count) * 100, 1)},
-                    {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, suspicious_count) * 100, 1)},
-                    {"label": "Low", "count": low_count, "pct": round(low_count / max(1, suspicious_count) * 100, 1)},
+                    {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+                    {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+                    {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
                 ],
                 "signal_distribution": [
                     {"signal": "Model Uncertainty", "flagged": sig_a_flagged, "pct": round(sig_a_flagged / max(1, total_recs) * 100, 1)},

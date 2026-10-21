@@ -11,21 +11,30 @@ const SIGNAL_COLOR = '#6366f1'
 
 function ResultsContent({ results }) {
   const navigate = useNavigate()
-  const summary = results.summary || {
-    total_records: results.total_candidates || results.profile?.n_samples || 100,
-    suspicious_labels: results.ranked_queue?.length || 0,
-    high_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.7)?.length || 0,
-    medium_priority: results.ranked_queue?.filter(r => r.priority_score >= 0.4 && r.priority_score < 0.7)?.length || 0,
-    low_priority: results.ranked_queue?.filter(r => r.priority_score < 0.4)?.length || 0,
-    health_score: 0.92,
-    estimated_correction_impact: 0.045,
-    review_pending: results.ranked_queue?.length || 0,
-    corrections_applied: 0,
+
+  const totalCount = results.summary?.total_records || results.total_candidates || results.profile?.n_samples || (results.ranked_queue?.length || 0)
+  const highCount = results.summary?.high_priority ?? (results.ranked_queue?.filter(r => (r.priority === 'high' || r.priority_level === 'high'))?.length ?? 0)
+  const medCount = results.summary?.medium_priority ?? (results.ranked_queue?.filter(r => (r.priority === 'medium' || r.priority_level === 'medium'))?.length ?? 0)
+  const lowCount = results.summary?.low_priority ?? (results.ranked_queue?.filter(r => (r.priority === 'low' || r.priority_level === 'low'))?.length ?? Math.max(0, totalCount - highCount - medCount))
+  const suspiciousCount = results.summary?.suspicious_labels ?? (highCount + medCount)
+  const healthScore = results.summary?.health_score ?? (totalCount > 0 ? Math.max(0, 1 - (suspiciousCount / totalCount)) : 0.92)
+
+  const summary = {
+    total_records: totalCount,
+    suspicious_labels: suspiciousCount,
+    high_priority: highCount,
+    medium_priority: medCount,
+    low_priority: lowCount,
+    health_score: healthScore,
+    estimated_correction_impact: results.summary?.estimated_correction_impact ?? 0.045,
+    review_pending: results.summary?.review_pending ?? suspiciousCount,
+    corrections_applied: results.summary?.corrections_applied ?? 0,
   }
+
   const priority_distribution = results.priority_distribution || [
-    { label: 'High', count: summary.high_priority, pct: 20 },
-    { label: 'Medium', count: summary.medium_priority, pct: 50 },
-    { label: 'Low', count: summary.low_priority, pct: 30 },
+    { label: 'High', count: summary.high_priority, pct: totalCount > 0 ? Math.round((summary.high_priority / totalCount) * 100) : 0 },
+    { label: 'Medium', count: summary.medium_priority, pct: totalCount > 0 ? Math.round((summary.medium_priority / totalCount) * 100) : 0 },
+    { label: 'Low', count: summary.low_priority, pct: totalCount > 0 ? Math.round((summary.low_priority / totalCount) * 100) : 0 },
   ]
   const signal_distribution = results.signal_distribution || [
     { signal: 'Model Uncertainty', flagged: Math.round(summary.suspicious_labels * 0.6), pct: 60 },
@@ -43,6 +52,7 @@ function ResultsContent({ results }) {
   const signal_definitions = results.signal_definitions || []
 
   const healthPct = Math.round((summary.health_score || 0.9) * 100)
+  const flaggedPct = ((summary.suspicious_labels / Math.max(1, summary.total_records)) * 100).toFixed(1)
   const analyzedAt = results.analyzed_at || results.created_at || new Date().toISOString()
 
   return (
@@ -65,7 +75,7 @@ function ResultsContent({ results }) {
           title="Dataset Health"
           value={`${healthPct}%`}
           icon={ShieldCheck}
-          subtitle={`${(100 - healthPct).toFixed(1)}% records flagged`}
+          subtitle={`${flaggedPct}% records flagged`}
         />
         <StatCard
           title="Suspicious Labels"
