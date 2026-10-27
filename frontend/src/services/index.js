@@ -21,7 +21,9 @@ import * as mockCorrections from '../mock/corrections'
 const d = USE_MOCK ? mockDatasets : realDatasets
 const j = USE_MOCK ? mockJobs : realJobs
 const r = USE_MOCK ? mockResults : realResults
+// getQueue/getRecord come from results API (read-only)
 const q = USE_MOCK ? mockReviewQueue : realReviewQueue
+// all mutations (apply, skip, keep, bulk) come from corrections API
 const c = USE_MOCK ? mockCorrections : realCorrections
 
 // Dataset Service
@@ -48,17 +50,19 @@ export const resultsService = {
   getSignalDefinitions: USE_MOCK ? mockResults.getSignalDefinitions : realResults.getSignalDefinitions,
 }
 
-// Review Queue Service
+// Review Queue Service — reads from results API, mutations from corrections API
 export const reviewService = {
   getQueue: q.getReviewQueue,
   getRecord: q.getRecord,
-  applyCorrection: q.applyCorrection,
-  skip: q.skipRecord,
-  keep: q.keepRecord,
+  applyCorrection: c.applyCorrection,   // was broken: was using q (results) which has no mutations
+  skip: c.skipRecord,                    // fixed: now uses c (corrections)
+  keep: c.keepRecord,                    // fixed: now uses c (corrections)
+  correctAllHigh: (jobId, priority) => c.correctAllHigh(jobId, priority),
 }
 
 // Corrections Service
 export const correctionService = {
   list: c.listCorrections,
   getBenchmark: c.getBenchmark,
+  downloadCorrectedCsv: c.downloadCorrectedCsv, // new: download corrected dataset CSV
 }

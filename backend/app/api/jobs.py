@@ -293,6 +293,7 @@ def _build_queue_records(job_id: str, results: dict) -> list:
 
         rec = {
             "id": rec_id,
+            "row_number": s_idx + 1,        # 1-based CSV row number (header = row 0)
             "sample_index": s_idx,
             "actual_label": actual_label,
             "current_label": actual_label,  # for backwards compatibility
@@ -524,3 +525,110 @@ async def get_job_benchmark(job_id: str):
     }
 
 
+@router.post("/{job_id}/correct-all-high", summary="Bulk Correct by Priority Level")
+async def correct_all_high(job_id: str, payload: dict = Body(default=None)):
+    """
+    Automatically apply the model-predicted label as the correction for all
+    pending records at the requested priority level (default: 'high').
+    Only corrects records where actual_label != predicted_label.
+    Body: { "priority": "high" | "medium" }
+    """
+    p = payload or {}
+    target_priority = str(p.get("priority", "high")).lower()
+    if target_priority not in ("high", "medium"):
+        raise HTTPException(status_code=400, detail="priority must be 'high' or 'medium'")
+
+    job = job_service.get_job(job_id)
+    if not job or not job.result_id:
+        raise HTTPException(status_code=404, detail="Job not found or has no results.")
+
+    results = storage.get_results(job.result_id)
+    if not results:
+        raise HTTPException(status_code=404, detail="Results not found for this job.")
+
+    all_records = _build_queue_records(job_id, results)
+    pending_targets = [
+        r for r in all_records
+        if r.get("priority_level") == target_priority
+        and r.get("actual_label") != r.get("predicted_label")
+        and r.get("status") == "pending"
+    ]
+
+    corrected_ids = []
+    now_iso = datetime.utcnow().isoformat() + "Z"
+    for rec in pending_targets:
+        storage.save_correction(job_id, {
+            "id": f"cor-{uuid.uuid4().hex[:6]}",
+            "record_id": rec["id"],
+            "status": "applied",
+            "corrected_label": rec["predicted_label"],
+            "original_label": rec["actual_label"],
+            "reason": f"Bulk auto-correction: {target_priority}-priority mismatch (predicted label applied)",
+            "reviewer_id": "auto-bulk",
+            "priority_score": rec.get("priority_score", 0.9),
+            "corrected_at": now_iso,
+        })
+        corrected_ids.append(rec["id"])
+
+    return {
+        "success": True,
+        "corrected_count": len(corrected_ids),
+        "priority": target_priority,
+        "record_ids": corrected_ids,
+        "message": f"Applied predicted labels as corrections for {len(corrected_ids)} {target_priority}-priority mismatch record(s).",
+    }
+
+
+@router.get("/{job_id}/download-corrected-csv", summary="Download Corrected Dataset CSV")
+async def download_corrected_csv(job_id: str):
+    """
+    Return the original dataset with all 'applied' corrections merged in —
+    the target column of each corrected row is overwritten with corrected_label.
+    Streamed as a downloadable CSV file attachment.
+    """
+    import io
+    from fastapi.responses import StreamingResponse
+
+    job = job_service.get_job(job_id)
+    if not job or not job.result_id:
+        raise HTTPException(status_code=404, detail="Job not found or has no results.")
+
+    results = storage.get_results(job.result_id)
+    if not results:
+        raise HTTPException(status_code=404, detail="Results not found for this job.")
+
+    ds = dataset_service.get_dataset(job.dataset_id) if job.dataset_id else None
+    if not ds:
+        raise HTTPException(status_code=404, detail="Dataset not found.")
+
+    try:
+        df = dataset_service.load_dataframe(ds)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Failed to load dataset: {e}")
+
+    target_col = ds.target_column
+    corrections = storage.get_corrections(job_id)
+
+    # Build sample_index lookup from queue records
+    all_records = _build_queue_records(job_id, results)
+    record_index_map = {r["id"]: r["sample_index"] for r in all_records}
+
+    applied = [c for c in corrections if c.get("status") == "applied"]
+    for corr in applied:
+        rec_id = corr.get("record_id")
+        new_label = corr.get("corrected_label")
+        s_idx = record_index_map.get(rec_id)
+        if s_idx is not None and new_label is not None and target_col and target_col in df.columns:
+            if 0 <= s_idx < len(df):
+                df.at[s_idx, target_col] = new_label
+
+    csv_buffer = io.StringIO()
+    df.to_csv(csv_buffer, index=False)
+    csv_buffer.seek(0)
+
+    filename = f"{ds.name.replace(' ', '_')}_corrected_{job_id[:8]}.csv"
+    return StreamingResponse(
+        iter([csv_buffer.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

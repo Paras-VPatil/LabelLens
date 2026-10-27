@@ -1,8 +1,9 @@
 import React, { useState } from 'react'
-import { Search, CheckSquare } from 'lucide-react'
-import { Badge, EmptyState, LoadingState, ErrorState } from '../components/ui'
+import { Search, CheckSquare, Download, AlertTriangle } from 'lucide-react'
+import { Badge, Button, EmptyState, LoadingState, ErrorState } from '../components/ui'
 import { useCorrections } from '../hooks/useCorrections'
 import { useJobs } from '../hooks/useJobs'
+import { correctionService } from '../services'
 
 export default function Corrections() {
   const { jobs } = useJobs()
@@ -16,10 +17,40 @@ export default function Corrections() {
   const { corrections, total, loading, error, refetch } = useCorrections(jobId)
   const [search, setSearch] = useState('')
 
+  // Download state
+  const [downloadState, setDownloadState] = useState('idle') // idle | loading | error
+  const [downloadError, setDownloadError] = useState('')
+
+  const handleDownload = async () => {
+    if (!jobId) return
+    setDownloadState('loading')
+    setDownloadError('')
+    try {
+      const blob = await correctionService.downloadCorrectedCsv(jobId)
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `corrected_dataset_${jobId.slice(0, 8)}.csv`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setDownloadState('idle')
+    } catch (e) {
+      setDownloadError(e.message || 'Download failed.')
+      setDownloadState('error')
+    }
+  }
+
   if (loading && jobId) return <LoadingState message="Loading correction history..." />
   if (error) return <ErrorState message={error} onRetry={refetch} />
 
   const safeCorrections = Array.isArray(corrections) ? corrections : []
+  // Count corrections that are applied/corrected (either status counts for download)
+  const appliedCount = safeCorrections.filter(
+    (c) => c.status === 'applied' || c.status === 'corrected'
+  ).length
+  const hasAnyCorrections = safeCorrections.length > 0
   const filtered = safeCorrections.filter(
     (c) =>
       !search ||
@@ -35,19 +66,62 @@ export default function Corrections() {
           <h2 className="text-xl font-bold text-gray-900">Correction History</h2>
           <p className="text-sm text-gray-500 mt-0.5">{total} correction{total !== 1 ? 's' : ''} applied</p>
         </div>
-        {completedJobs.length > 1 && (
-          <select
-            value={selectedJobId}
-            onChange={(e) => setSelectedJobId(e.target.value)}
-            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label="Select job"
-          >
-            {completedJobs.map((j) => (
-              <option key={j.id} value={j.id}>{j.dataset_name} — {new Date(j.completed_at).toLocaleString()}</option>
-            ))}
-          </select>
-        )}
+        <div className="flex items-center gap-2 flex-wrap">
+          {completedJobs.length > 1 && (
+            <select
+              value={selectedJobId}
+              onChange={(e) => setSelectedJobId(e.target.value)}
+              className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              aria-label="Select job"
+            >
+              {completedJobs.map((j) => (
+                <option key={j.id} value={j.id}>{j.dataset_name} — {new Date(j.completed_at).toLocaleString()}</option>
+              ))}
+            </select>
+          )}
+          {/* Download button — always visible when a job is selected */}
+          {jobId && (
+            <Button
+              id="download-corrected-csv-btn"
+              onClick={handleDownload}
+              loading={downloadState === 'loading'}
+              disabled={downloadState === 'loading'}
+              leftIcon={<Download className="w-4 h-4" />}
+              variant="secondary"
+            >
+              Download Corrected Dataset
+            </Button>
+          )}
+        </div>
       </div>
+
+      {/* Download error */}
+      {downloadState === 'error' && (
+        <div className="flex items-center gap-3 p-3 bg-red-50 border border-red-200 rounded-lg" role="alert">
+          <AlertTriangle className="w-5 h-5 text-red-500 shrink-0" />
+          <p className="text-sm text-red-700">{downloadError}</p>
+          <button onClick={() => setDownloadState('idle')} className="ml-auto text-xs text-red-600 hover:underline">Dismiss</button>
+        </div>
+      )}
+
+      {/* Download info banner — always shown when job is selected */}
+      {jobId && downloadState !== 'error' && (
+        <div className="flex items-start gap-3 p-3.5 bg-blue-50 border border-blue-200 rounded-lg text-sm">
+          <Download className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+          {appliedCount > 0 ? (
+            <p className="text-blue-700">
+              <strong>{appliedCount}</strong> applied correction{appliedCount !== 1 ? 's' : ''} will be merged into the original dataset.
+              The <code className="bg-blue-100 px-1 rounded text-xs">target column</code> of each corrected row will be overwritten with the corrected label.
+              Click <strong>Download Corrected Dataset</strong> to get the final CSV.
+            </p>
+          ) : (
+            <p className="text-blue-700">
+              Download the dataset for this job. If corrections have been applied, they will be merged in automatically.
+              Click <strong>Download Corrected Dataset</strong> to get the CSV.
+            </p>
+          )}
+        </div>
+      )}
 
       {!jobId ? (
         <EmptyState
