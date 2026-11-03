@@ -61,7 +61,7 @@ export default function RecordReviewDetails({ record, jobId, onClose, onAction }
     <Modal
       isOpen={true}
       onClose={onClose}
-      title={`Record ${record.id}`}
+      title={record.row_number != null ? `Row ${record.row_number} — ${record.id}` : `Record ${record.id}`}
       size="lg"
       footer={
         actionState === 'success' ? (

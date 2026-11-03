@@ -1,18 +1,22 @@
-import React, { useState, useMemo, useCallback } from 'react'
+import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import {
   useReactTable,
   getCoreRowModel,
   getSortedRowModel,
   flexRender,
-  getPaginationRowModel,
 } from '@tanstack/react-table'
-import { Search, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ListChecks, Filter, Download } from 'lucide-react'
-import { Badge, Button, EmptyState, LoadingState, ErrorState, Card, Tooltip } from '../components/ui'
+import {
+  Search, ArrowUpDown, ArrowUp, ArrowDown,
+  ChevronLeft, ChevronRight, ListChecks, Filter,
+  Zap, CheckCircle, AlertTriangle, ChevronDown, Download,
+} from 'lucide-react'
+import { Badge, Button, EmptyState, LoadingState, ErrorState, Card } from '../components/ui'
 import { useReviewQueue } from '../hooks/useReviewQueue'
 import { useJobs } from '../hooks/useJobs'
 import { downloadJobCsv } from '../api/jobs'
 import RecordReviewDetails from './RecordReviewDetails'
+import { reviewService } from '../services'
 
 const PRIORITY_OPTIONS = [
   { value: '', label: 'All Priorities' },
@@ -29,11 +33,145 @@ const STATUS_OPTIONS = [
   { value: 'kept', label: 'Kept' },
 ]
 
+// Priority color config
+const BULK_PRIORITY_CONFIG = {
+  high: {
+    label: 'High Priority',
+    description: 'Correct all pending records where actual ≠ predicted label.',
+    btnClass: 'bg-red-600 hover:bg-red-700 text-white border-red-600',
+    bannerClass: 'from-red-50 to-orange-50 border-red-200',
+    titleClass: 'text-red-800',
+    descClass: 'text-red-600',
+  },
+  medium: {
+    label: 'Medium Priority',
+    description: 'Correct all pending medium-priority records where actual ≠ predicted label.',
+    btnClass: 'bg-amber-500 hover:bg-amber-600 text-white border-amber-500',
+    bannerClass: 'from-amber-50 to-yellow-50 border-amber-200',
+    titleClass: 'text-amber-800',
+    descClass: 'text-amber-700',
+  },
+}
+
 const SortIcon = ({ column }) => {
   if (!column.getIsSorted()) return <ArrowUpDown className="w-3.5 h-3.5 text-gray-400" aria-hidden="true" />
   return column.getIsSorted() === 'asc'
     ? <ArrowUp className="w-3.5 h-3.5 text-primary-600" aria-hidden="true" />
     : <ArrowDown className="w-3.5 h-3.5 text-primary-600" aria-hidden="true" />
+}
+
+// Split-button dropdown for Bulk Auto-Correction
+function BulkCorrectionButton({ jobId, onSuccess, disabled }) {
+  const [open, setOpen] = useState(false)
+  const [selectedPriority, setSelectedPriority] = useState('high')
+  const [bulkState, setBulkState] = useState('idle')
+  const [bulkMsg, setBulkMsg] = useState('')
+  const dropdownRef = useRef(null)
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handle = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) setOpen(false)
+    }
+    document.addEventListener('mousedown', handle)
+    return () => document.removeEventListener('mousedown', handle)
+  }, [])
+
+  const handleCorrectAll = useCallback(async (priority = selectedPriority) => {
+    setOpen(false)
+    setBulkState('loading')
+    setBulkMsg('')
+    try {
+      const res = await reviewService.correctAllHigh(jobId, priority)
+      setBulkMsg(res?.message || `Corrected ${res?.corrected_count ?? 0} ${priority}-priority record(s).`)
+      setBulkState('success')
+      onSuccess?.()
+    } catch (e) {
+      setBulkMsg(e.message || 'Bulk correction failed. Please try again.')
+      setBulkState('error')
+    }
+  }, [jobId, selectedPriority, onSuccess])
+
+  const cfg = BULK_PRIORITY_CONFIG[selectedPriority]
+
+  return (
+    <div className="space-y-2">
+      {/* Banner */}
+      <div className={`flex flex-wrap items-center gap-3 p-3.5 bg-gradient-to-r ${cfg.bannerClass} border rounded-xl`}>
+        <div className="flex-1 min-w-0">
+          <p className={`text-sm font-semibold ${cfg.titleClass}`}>Bulk Auto-Correction</p>
+          <p className={`text-xs ${cfg.descClass} mt-0.5`}>{cfg.description}</p>
+        </div>
+
+        {/* Split button */}
+        <div className="flex items-stretch shrink-0 shadow-sm rounded-lg overflow-hidden border border-white/30" ref={dropdownRef}>
+          {/* Main action */}
+          <button
+            id="bulk-correct-main-btn"
+            onClick={() => handleCorrectAll(selectedPriority)}
+            disabled={disabled || bulkState === 'loading'}
+            className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold transition-colors ${cfg.btnClass} disabled:opacity-60`}
+          >
+            <Zap className="w-4 h-4" />
+            {bulkState === 'loading' ? 'Correcting…' : `Correct All ${cfg.label}`}
+          </button>
+
+          {/* Dropdown toggle */}
+          <button
+            id="bulk-correct-dropdown-btn"
+            onClick={() => setOpen((v) => !v)}
+            disabled={disabled || bulkState === 'loading'}
+            aria-label="Choose priority level"
+            className={`flex items-center px-2 py-2 text-sm font-semibold border-l border-white/30 transition-colors ${cfg.btnClass} disabled:opacity-60`}
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+
+          {/* Dropdown menu */}
+          {open && (
+            <div className="absolute z-50 mt-10 right-0 min-w-[230px] bg-white rounded-lg border border-gray-200 shadow-lg overflow-hidden">
+              {Object.entries(BULK_PRIORITY_CONFIG).map(([key, config]) => (
+                <button
+                  key={key}
+                  className={`w-full flex items-center gap-3 px-4 py-3 text-sm text-left hover:bg-gray-50 transition-colors ${selectedPriority === key ? 'bg-gray-50 font-semibold' : ''}`}
+                  onClick={() => {
+                    setSelectedPriority(key)
+                    setOpen(false)
+                    handleCorrectAll(key)
+                  }}
+                >
+                  <Zap className="w-4 h-4 shrink-0 text-gray-400" />
+                  <div>
+                    <p className="font-medium text-gray-900">{config.label}</p>
+                    <p className="text-xs text-gray-500 mt-0.5">Apply to all pending {key} mismatches</p>
+                  </div>
+                  {selectedPriority === key && (
+                    <CheckCircle className="w-4 h-4 ml-auto text-primary-600 shrink-0" />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Result banners */}
+      {bulkState === 'success' && (
+        <div className="flex items-center gap-3 p-3 bg-green-50 border border-green-200 rounded-lg" role="status">
+          <CheckCircle className="w-5 h-5 text-green-500 shrink-0" />
+          <p className="text-sm text-green-700">{bulkMsg}</p>
+          <button onClick={() => setBulkState('idle')} className="ml-auto text-xs text-green-600 hover:underline">Dismiss</button>
+        </div>
+      )}
+      {bulkState === 'error' && (
+        <div className="flex items-center gap-3 p-3 bg-red-50 border border-red-200 rounded-lg" role="alert">
+          <AlertTriangle className="w-5 h-5 text-red-500 shrink-0" />
+          <p className="text-sm text-red-700">{bulkMsg}</p>
+          <button onClick={() => setBulkState('idle')} className="ml-auto text-xs text-red-600 hover:underline">Dismiss</button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function ReviewTable({ jobId }) {
@@ -65,12 +203,22 @@ function ReviewTable({ jobId }) {
 
   const { records, total, totalPages, loading, error, refetch } = useReviewQueue(jobId, { ...filters, page })
 
+  // columns — Row # now shows 1-based CSV row number via row_number field
   const columns = useMemo(() => [
     {
-      id: 'id',
-      header: 'Record ID',
-      accessorKey: 'id',
-      cell: ({ getValue }) => <span className="font-mono text-xs text-gray-600">{getValue()}</span>,
+      id: 'row_number',
+      header: 'Row #',
+      accessorKey: 'row_number',
+      cell: ({ getValue, row }) => {
+        const rowNum = getValue()
+        const recId = row.original.id
+        return (
+          <div className="text-xs">
+            <span className="font-mono font-semibold text-gray-800">{rowNum ?? '—'}</span>
+            <span className="block text-gray-400 font-mono text-[10px]">{recId}</span>
+          </div>
+        )
+      },
     },
     {
       id: 'actual_label',
@@ -165,6 +313,11 @@ function ReviewTable({ jobId }) {
 
   return (
     <div className="space-y-4">
+      {/* Bulk Auto-Correction split-button */}
+      <div className="relative">
+        <BulkCorrectionButton jobId={jobId} onSuccess={refetch} disabled={loading} />
+      </div>
+
       {/* Filters and Actions */}
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div className="flex flex-wrap gap-3 items-center flex-1">
@@ -172,7 +325,7 @@ function ReviewTable({ jobId }) {
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
             <input
               type="search"
-              placeholder="Search by ID or label..."
+              placeholder="Search by row #, record ID, or label..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1) }}
               className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
@@ -199,7 +352,7 @@ function ReviewTable({ jobId }) {
             </select>
           </div>
           <span className="text-sm text-gray-500">{total.toLocaleString()} records</span>
-        </div>
+      </div>
 
         <div className="flex items-center gap-2">
           {exportError && <span className="text-xs text-red-500">{exportError}</span>}
@@ -255,7 +408,7 @@ function ReviewTable({ jobId }) {
                   className="hover:bg-gray-50 cursor-pointer transition-colors focus:outline-none focus-visible:bg-primary-50"
                   tabIndex={0}
                   role="button"
-                  aria-label={`View details for record ${row.original.id}`}
+                  aria-label={`View details for row ${row.original.row_number}`}
                   onKeyDown={(e) => e.key === 'Enter' && setSelectedRecord(row.original)}
                 >
                   {row.getVisibleCells().map((cell) => (

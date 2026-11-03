@@ -385,9 +385,26 @@ class JobService:
 
             # 2. Compute UI summary metrics
             total_recs = profile_meta.get("n_samples", len(ranked_queue))
-            high_count = sum(1 for r in ranked_queue["priority_score"] if r >= 0.65)
-            med_count = sum(1 for r in ranked_queue["priority_score"] if 0.35 <= r < 0.65)
-            low_count = sum(1 for r in ranked_queue["priority_score"] if r < 0.35)
+            priority_levels = []
+            for act, pred, p_sc, e_sc in zip(
+                actual_labels_list,
+                predicted_labels_list,
+                ranked_queue["priority_score"],
+                ranked_queue["error_score"],
+            ):
+                if act and pred and act != pred:
+                    priority_levels.append("high")
+                elif float(p_sc) >= 0.4 or float(e_sc) >= 0.5:
+                    priority_levels.append("medium")
+                else:
+                    priority_levels.append("low")
+
+            ranked_queue["priority"] = priority_levels
+            ranked_queue["priority_level"] = priority_levels
+
+            high_count = priority_levels.count("high")
+            med_count = priority_levels.count("medium")
+            low_count = priority_levels.count("low")
             suspicious_count = len(ranked_queue)
 
             # 3. Principled Noise Estimation (Confident-Learning style)
@@ -484,9 +501,9 @@ class JobService:
                     "corrections_applied": 0,
                 },
                 "priority_distribution": [
-                    {"label": "High", "count": high_count, "pct": round(high_count / max(1, suspicious_count) * 100, 1)},
-                    {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, suspicious_count) * 100, 1)},
-                    {"label": "Low", "count": low_count, "pct": round(low_count / max(1, suspicious_count) * 100, 1)},
+                    {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+                    {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+                    {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
                 ],
                 "signal_distribution": [
                     {"signal": "Model Uncertainty", "flagged": sig_a_flagged, "pct": round(sig_a_flagged / max(1, total_recs) * 100, 1)},

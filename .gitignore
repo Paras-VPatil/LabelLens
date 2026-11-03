@@ -49,6 +49,8 @@ artifacts/models/*
 !artifacts/models/.gitkeep
 artifacts/reports/*
 !artifacts/reports/.gitkeep
+artifacts/plots/*
+!artifacts/plots/.gitkeep
 artifacts/logs/*
 !artifacts/logs/.gitkeep
 
@@ -63,3 +65,7 @@ Thumbs.db
 # Scratch and temporary debug scripts
 scratch/
 .tmp/
+
+# Executables & Cloudflared
+*.exe
+cloudflared.exe

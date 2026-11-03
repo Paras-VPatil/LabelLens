@@ -1,4 +1,4 @@
-import apiClient from './client'
+import apiClient, { BASE_URL } from './client'
 
 export const getReviewQueue = async (jobId, params = {}) =>
   apiClient.get(`/api/jobs/${jobId}/review-queue`, { params })
@@ -18,5 +18,19 @@ export const skipRecord = async (jobId, recordId) =>
 export const keepRecord = async (jobId, recordId) =>
   apiClient.post(`/api/jobs/${jobId}/records/${recordId}/keep`)
 
+export const correctAllHigh = async (jobId, priority = 'high') =>
+  apiClient.post(`/api/jobs/${jobId}/correct-all-high`, { priority })
+
 export const getBenchmark = async (jobId) =>
   apiClient.get(`/api/jobs/${jobId}/benchmark`)
+
+/**
+ * Download corrected dataset CSV as a Blob for saving.
+ * Uses fetch directly to get binary content.
+ */
+export const downloadCorrectedCsv = async (jobId) => {
+  const base = BASE_URL || 'http://localhost:8000'
+  const response = await fetch(`${base}/api/jobs/${jobId}/download-corrected-csv`)
+  if (!response.ok) throw new Error(`Download failed: ${response.statusText}`)
+  return response.blob()
+}
