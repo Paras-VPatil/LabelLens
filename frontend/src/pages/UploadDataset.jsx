@@ -1,7 +1,7 @@
 import React, { useState, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Upload, FileText, X, CheckCircle, AlertTriangle, ArrowRight } from 'lucide-react'
-import { Button, Card, ErrorState } from '../components/ui'
+import { Upload, FileText, X, CheckCircle, AlertTriangle, ArrowRight, Settings2, Database, AlertCircle } from 'lucide-react'
+import { Button, Card, Badge } from '../components/ui'
 import { datasetService, jobService } from '../services'
 
 const ACCEPTED_TYPES = ['.csv', '.parquet', '.json']
@@ -19,6 +19,8 @@ export default function UploadDataset() {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [stage, setStage] = useState('idle') // idle | uploading | validating | ready | starting | error
   const [dataset, setDataset] = useState(null)
+  const [targetColumn, setTargetColumn] = useState('')
+  const [taskType, setTaskType] = useState('binary')
   const [error, setError] = useState(null)
   const inputRef = useRef(null)
   const navigate = useNavigate()
@@ -41,6 +43,8 @@ export default function UploadDataset() {
     try {
       const ds = await datasetService.upload(f, setUploadProgress)
       setDataset(ds)
+      setTargetColumn(ds.target_column || '')
+      setTaskType(ds.task_type || (ds.classes?.length > 2 ? 'multiclass' : 'binary'))
       setStage('validating')
       await datasetService.validate(ds.id)
       setStage('ready')
@@ -59,9 +63,17 @@ export default function UploadDataset() {
 
   const handleStartAnalysis = async () => {
     if (!dataset) return
+    if (!targetColumn) {
+      setError('Please select or confirm a target column before starting analysis.')
+      return
+    }
     setStage('starting')
     try {
-      const job = await jobService.create(dataset.id)
+      const job = await jobService.create(
+        dataset.id,
+        { task_type: taskType },
+        targetColumn
+      )
       const jobId = job.job_id || job.id
       navigate(`/jobs/${jobId}`)
     } catch (e) {
@@ -72,24 +84,38 @@ export default function UploadDataset() {
 
   const reset = () => {
     setFile(null); setDataset(null); setStage('idle'); setError(null); setUploadProgress(0)
+    setTargetColumn('')
+    setTaskType('binary')
   }
+
+  // Derive all available columns
+  const allColumns = dataset ? [
+    ...(dataset.numeric_columns || []),
+    ...(dataset.categorical_columns || []),
+    ...(dataset.target_column && !dataset.numeric_columns?.includes(dataset.target_column) && !dataset.categorical_columns?.includes(dataset.target_column) ? [dataset.target_column] : [])
+  ] : []
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
       {/* Intro */}
       <div>
-        <h2 className="text-xl font-bold text-gray-900">Upload Your Dataset</h2>
+        <h2 className="text-xl font-bold text-gray-900">Upload & Configure Dataset</h2>
         <p className="text-sm text-gray-500 mt-1">
-          Upload a tabular dataset to begin label quality analysis. LabelLens will automatically detect
-          suspicious labels and prioritize them for review.
+          Upload a tabular dataset and verify the target column semantics. LabelLens will audit label quality and construct an actionable review queue.
         </p>
       </div>
 
       {/* Flow steps */}
       <div className="flex items-center gap-2 text-xs text-gray-500">
-        {['Upload', 'Validate', 'Start Analysis', 'View Progress'].map((step, i, arr) => (
+        {['Upload', 'Validate', 'Confirm Target & Task', 'Analyze'].map((step, i, arr) => (
           <React.Fragment key={step}>
-            <span className={stage !== 'idle' && i === 0 ? 'text-primary-600 font-medium' : ''}>{step}</span>
+            <span className={
+              (stage === 'ready' && i <= 2) || (stage === 'starting' && i <= 3) || (stage !== 'idle' && i === 0)
+                ? 'text-primary-600 font-semibold'
+                : ''
+            }>
+              {step}
+            </span>
             {i < arr.length - 1 && <ArrowRight className="w-3 h-3 text-gray-300" />}
           </React.Fragment>
         ))}
@@ -179,36 +205,128 @@ export default function UploadDataset() {
           {stage === 'validating' && (
             <div className="mt-4 flex items-center gap-2 text-sm text-gray-600">
               <div className="h-4 w-4 border-2 border-primary-600 border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-              Validating dataset structure...
+              Validating dataset schema and column profiling...
             </div>
           )}
 
-          {/* Ready */}
+          {/* Ready & Confirmation Step (T0.4) */}
           {stage === 'ready' && dataset && (
-            <div className="mt-4 space-y-4">
-              <div className="flex items-center gap-2 text-sm text-green-700">
-                <CheckCircle className="w-4 h-4 text-green-500" aria-hidden="true" />
-                Dataset validated successfully
+            <div className="mt-5 space-y-5">
+              <div className="flex items-center gap-2 text-sm text-green-700 bg-green-50 p-2.5 rounded-lg border border-green-200">
+                <CheckCircle className="w-4 h-4 text-green-600" aria-hidden="true" />
+                <span>Dataset schema parsed and ready for confirmation</span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                {[
-                  { label: 'Rows', value: dataset.num_rows?.toLocaleString() },
-                  { label: 'Features', value: dataset.num_features },
-                  { label: 'Target Column', value: dataset.target_column },
-                ].map(({ label, value }) => (
-                  <div key={label} className="bg-gray-50 rounded-lg p-3">
-                    <p className="text-xs text-gray-500">{label}</p>
-                    <p className="text-sm font-semibold text-gray-900 mt-0.5">{value ?? '—'}</p>
+
+              {/* Data Quality Warnings */}
+              {dataset.total_missing_cells > 0 && (
+                <div className="flex items-start gap-2.5 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-800">
+                  <AlertCircle className="w-4 h-4 text-amber-600 mt-0.5 flex-shrink-0" />
+                  <div>
+                    <span className="font-semibold">Missing data detected: </span>
+                    {dataset.total_missing_cells} missing cell(s) across {Object.keys(dataset.missing_values_per_column || {}).length} column(s). Standard imputation will be applied.
                   </div>
-                ))}
+                </div>
+              )}
+
+              {/* Dataset Profile Metrics */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
+                  <p className="text-xs text-gray-500">Rows</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.num_rows?.toLocaleString() ?? '—'}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
+                  <p className="text-xs text-gray-500">Numeric Cols</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.numeric_columns?.length ?? 0}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
+                  <p className="text-xs text-gray-500">Categorical Cols</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.categorical_columns?.length ?? 0}</p>
+                </div>
+                <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
+                  <p className="text-xs text-gray-500">Detected Classes</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.classes?.length ?? 0}</p>
+                </div>
               </div>
-              <Button
-                onClick={handleStartAnalysis}
-                loading={stage === 'starting'}
-                className="w-full sm:w-auto"
-              >
-                Start Analysis
-              </Button>
+
+              {/* T0.4 Target Column & Task Type Confirmation Form */}
+              <div className="border border-gray-200 rounded-lg p-4 space-y-4 bg-white">
+                <div className="flex items-center gap-2 text-sm font-semibold text-gray-900 border-b border-gray-100 pb-2">
+                  <Settings2 className="w-4 h-4 text-primary-600" />
+                  Confirm Target Column & Task Semantics
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="target-col-select" className="block text-xs font-medium text-gray-700 mb-1">
+                      Target Label Column <span className="text-red-500">*</span>
+                    </label>
+                    <select
+                      id="target-col-select"
+                      value={targetColumn}
+                      onChange={(e) => setTargetColumn(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-primary-500"
+                    >
+                      {allColumns.length > 0 ? (
+                        allColumns.map((col) => (
+                          <option key={col} value={col}>
+                            {col} {col === dataset.target_column ? '(Auto-detected)' : ''}
+                          </option>
+                        ))
+                      ) : (
+                        <option value={targetColumn || 'target'}>{targetColumn || 'target'}</option>
+                      )}
+                    </select>
+                    <p className="text-xs text-gray-400 mt-1">The column containing the labels to audit.</p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="task-type-select" className="block text-xs font-medium text-gray-700 mb-1">
+                      Classification Task Type
+                    </label>
+                    <select
+                      id="task-type-select"
+                      value={taskType}
+                      onChange={(e) => setTaskType(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-primary-500"
+                    >
+                      <option value="binary">Binary Classification</option>
+                      <option value="multiclass">Multiclass Classification</option>
+                    </select>
+                    <p className="text-xs text-gray-400 mt-1">Determines baseline model architecture & metrics.</p>
+                  </div>
+                </div>
+
+                {/* Class distribution preview */}
+                {dataset.class_distribution && Object.keys(dataset.class_distribution).length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-gray-600 mb-1.5">Class Label Counts:</p>
+                    <div className="flex flex-wrap gap-2">
+                      {Object.entries(dataset.class_distribution).map(([cls, cnt]) => (
+                        <span key={cls} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
+                          Class <code className="mx-1 text-primary-700">{cls}</code>: {cnt.toLocaleString()}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between pt-2">
+                <Button
+                  onClick={reset}
+                  variant="ghost"
+                  className="text-gray-500 hover:text-gray-700"
+                >
+                  Choose Different File
+                </Button>
+                <Button
+                  onClick={handleStartAnalysis}
+                  loading={stage === 'starting'}
+                  className="w-full sm:w-auto"
+                >
+                  Confirm & Start Analysis
+                </Button>
+              </div>
             </div>
           )}
         </Card>
@@ -216,12 +334,12 @@ export default function UploadDataset() {
 
       {/* Info box */}
       <div className="border border-gray-200 rounded-lg p-4 bg-gray-50">
-        <p className="text-xs font-semibold text-gray-600 mb-2">What happens after upload?</p>
+        <p className="text-xs font-semibold text-gray-600 mb-2">What happens after confirmation?</p>
         <ol className="text-xs text-gray-500 space-y-1 list-decimal list-inside">
-          <li>LabelLens validates the dataset structure and detects the target column.</li>
-          <li>A multi-stage ML analysis pipeline runs in the background.</li>
-          <li>Suspicious labels are detected using four complementary quality signals.</li>
-          <li>Records are ranked by priority for efficient human review.</li>
+          <li>Dataset features are scaled and out-of-fold cross-validated baseline models are trained.</li>
+          <li>Four detection signals (Uncertainty, Neighborhood, Ensemble Disagreement, Outlierness) are extracted.</li>
+          <li>Candidate records are scored via benefit-cost fusion and placed in your Review Queue.</li>
+          <li>Immutable dataset version <code className="text-primary-700">D_0</code> is created for audit tracking.</li>
         </ol>
       </div>
     </div>

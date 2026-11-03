@@ -1,6 +1,6 @@
 """
-Dataset Service Wrapper around existing Phase 1 Ingestion Modules.
-DOES NOT rewrite existing ML code — directly calls labellens.ingestion.
+Dataset Service Wrapper around existing Ingestion Modules.
+Provides secure multi-format dataset ingestion, file-type sniffing, profiling, and validation.
 """
 
 import uuid
@@ -15,14 +15,71 @@ from backend.app.models.dataset import DatasetModel, DatasetStatus
 from backend.app.services.storage import storage
 from labellens.ingestion.loader import DataLoader
 from labellens.ingestion.profiler import DataProfiler
+from labellens.data.adapters.registry import registry
+
+
+class DatasetSecurityError(ValueError):
+    """Raised when an uploaded file violates security or integrity rules."""
+    pass
 
 
 class DatasetService:
     """Service wrapper for dataset ingestion, profiling, and validation."""
 
+    SUPPORTED_EXTENSIONS = {
+        ".csv": "csv",
+        ".tsv": "tsv",
+        ".txt": "csv",
+        ".data": "csv",
+        ".json": "json",
+        ".jsonl": "jsonl",
+        ".ndjson": "jsonl",
+        ".parquet": "parquet",
+        ".pq": "parquet",
+        ".sqlite": "sqlite",
+        ".sqlite3": "sqlite",
+        ".db": "sqlite",
+    }
+
     def __init__(self):
         self.loader = DataLoader()
         self.profiler = DataProfiler()
+
+    def _validate_file_security(self, file_bytes: bytes, filename: str, ext: str):
+        """Validate uploaded file for malicious patterns, magic numbers, and size limits."""
+        # 1. Size check
+        max_size = getattr(settings, "MAX_UPLOAD_SIZE_BYTES", 100 * 1024 * 1024)
+        if len(file_bytes) > max_size:
+            raise DatasetSecurityError(
+                f"File size exceeds maximum allowed limit of {max_size // (1024 * 1024)} MB."
+            )
+
+        if len(file_bytes) == 0:
+            raise DatasetSecurityError("Uploaded file is empty.")
+
+        # 2. Executable / binary payload check
+        header_4 = file_bytes[:4]
+        if header_4.startswith(b"MZ"):  # Windows PE executable / DLL
+            raise DatasetSecurityError("Executable files (.exe, .dll) are strictly prohibited.")
+        if header_4.startswith(b"\x7fELF"):  # Linux ELF executable
+            raise DatasetSecurityError("ELF binary files are strictly prohibited.")
+        if header_4 in (b"\xca\xfe\xba\xbe", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe"):  # Mach-O
+            raise DatasetSecurityError("Mach-O binary files are strictly prohibited.")
+
+        # 3. Format-specific magic checks
+        if ext in [".parquet", ".pq"]:
+            if header_4 != b"PAR1":
+                raise DatasetSecurityError("Invalid Parquet file: missing 'PAR1' magic header.")
+        elif ext in [".sqlite", ".sqlite3", ".db"]:
+            if not file_bytes.startswith(b"SQLite format 3\x00"):
+                raise DatasetSecurityError("Invalid SQLite file: missing 'SQLite format 3' magic header.")
+        elif ext in [".csv", ".tsv", ".txt", ".data", ".json", ".jsonl", ".ndjson"]:
+            # Text formats should not contain null bytes
+            sample = file_bytes[:4096]
+            if b"\x00" in sample:
+                raise DatasetSecurityError(
+                    f"File '{filename}' contains binary null bytes; expected valid text data."
+                )
 
     def upload_dataset(
         self,
@@ -32,16 +89,20 @@ class DatasetService:
         task_type: Optional[str] = None,
         dataset_name: Optional[str] = None,
     ) -> DatasetModel:
-        """Save uploaded file, profile properties using Phase 1 Module 1, and register."""
+        """Save uploaded file, profile properties, and register with security verification."""
         dataset_id = f"ds-{uuid.uuid4().hex[:8]}"
         name = dataset_name or Path(filename).stem.replace("_", " ").title()
 
-        # Determine extension and save path
+        # Determine extension and validate
         ext = Path(filename).suffix.lower()
-        if ext not in [".csv", ".data", ".parquet", ".pq"]:
-            raise ValueError(f"Unsupported file format '{ext}'. Must be .csv, .data, or .parquet")
+        if ext not in self.SUPPORTED_EXTENSIONS:
+            supported_str = ", ".join(sorted(self.SUPPORTED_EXTENSIONS.keys()))
+            raise ValueError(f"Unsupported file format '{ext}'. Supported: {supported_str}")
 
-        file_type = "parquet" if "parquet" in ext or "pq" in ext else "csv"
+        # Security validation
+        self._validate_file_security(file_bytes, filename, ext)
+
+        file_type = self.SUPPORTED_EXTENSIONS[ext]
         saved_filename = f"{dataset_id}_{filename}"
         saved_path = settings.UPLOAD_DIR / saved_filename
 
@@ -50,7 +111,7 @@ class DatasetService:
 
         size_bytes = len(file_bytes)
 
-        # Ingest dataframe using existing Phase 1 DataLoader
+        # Ingest dataframe using format-aware DataLoader
         try:
             df = self.loader.load(saved_path)
             X_raw, y_raw = self.loader.split_features_target(df, target_column)
@@ -118,12 +179,15 @@ class DatasetService:
         detected_task = task_type or profile_meta["task_type"]
         detected_target = target_column or getattr(y_raw, "name", "target")
 
+        ext = path.suffix.lower()
+        file_type = self.SUPPORTED_EXTENSIONS.get(ext, "csv")
+
         dataset = DatasetModel(
             id=dataset_id,
             name=display_name,
             filename=path.name,
             file_path=str(path),
-            file_type="parquet" if "parquet" in path.suffix else "csv",
+            file_type=file_type,
             size_bytes=path.stat().st_size,
             target_column=str(detected_target) if detected_target is not None else None,
             task_type=detected_task,

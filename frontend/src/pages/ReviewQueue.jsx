@@ -7,10 +7,11 @@ import {
   flexRender,
   getPaginationRowModel,
 } from '@tanstack/react-table'
-import { Search, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ListChecks, Filter } from 'lucide-react'
-import { Badge, Button, EmptyState, LoadingState, ErrorState, Card } from '../components/ui'
+import { Search, ArrowUpDown, ArrowUp, ArrowDown, ChevronLeft, ChevronRight, ListChecks, Filter, Download } from 'lucide-react'
+import { Badge, Button, EmptyState, LoadingState, ErrorState, Card, Tooltip } from '../components/ui'
 import { useReviewQueue } from '../hooks/useReviewQueue'
 import { useJobs } from '../hooks/useJobs'
+import { downloadJobCsv } from '../api/jobs'
 import RecordReviewDetails from './RecordReviewDetails'
 
 const PRIORITY_OPTIONS = [
@@ -41,6 +42,20 @@ function ReviewTable({ jobId }) {
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
   const [selectedRecord, setSelectedRecord] = useState(null)
+  const [isExporting, setIsExporting] = useState(false)
+  const [exportError, setExportError] = useState(null)
+
+  const handleExport = async () => {
+    setIsExporting(true)
+    setExportError(null)
+    try {
+      await downloadJobCsv(jobId)
+    } catch (err) {
+      setExportError(err.message || 'Export failed')
+    } finally {
+      setIsExporting(false)
+    }
+  }
 
   const filters = useMemo(() => ({
     search,
@@ -60,7 +75,7 @@ function ReviewTable({ jobId }) {
     {
       id: 'actual_label',
       header: 'Actual Label (Row)',
-      accessorFn: (row) => row.actual_label || row.current_label || '—',
+      accessorFn: (row) => row.actual_label || row.observed_label || row.current_label || '—',
       cell: ({ getValue }) => <span className="text-sm font-semibold text-gray-900">{getValue()}</span>,
     },
     {
@@ -69,7 +84,7 @@ function ReviewTable({ jobId }) {
       accessorKey: 'predicted_label',
       cell: ({ row, getValue }) => {
         const pred = getValue() || '—'
-        const actual = row.original.actual_label || row.original.current_label
+        const actual = row.original.actual_label || row.original.observed_label || row.original.current_label
         const isMismatch = actual && pred && actual !== pred
         return (
           <span className={`text-sm ${isMismatch ? 'font-semibold text-primary-700 bg-primary-50 px-1.5 py-0.5 rounded' : 'text-gray-600'}`}>
@@ -84,7 +99,7 @@ function ReviewTable({ jobId }) {
       accessorKey: 'confidence',
       cell: ({ getValue }) => {
         const val = getValue()
-        const pct = Math.round(val * 100)
+        const pct = Math.round((val || 0.5) * 100)
         return (
           <div className="flex items-center gap-2">
             <div className="w-16 bg-gray-200 rounded-full h-1.5" aria-hidden="true">
@@ -95,22 +110,31 @@ function ReviewTable({ jobId }) {
         )
       },
     },
-    // Dynamic signals — rendered from first record's signal list
     {
       id: 'top_signal',
-      header: 'Top Signal',
-      accessorFn: (row) => {
-        const flagged = row.signals?.filter((s) => s.flagged)
-        return flagged?.length > 0 ? flagged[0].name : '—'
+      header: 'Dominant Signal',
+      accessorFn: (row) => row.top_signal || (row.signals?.filter((s) => s.flagged)?.[0]?.name) || 'Model Uncertainty',
+      cell: ({ row, getValue }) => {
+        const val = getValue()
+        const expl = row.original.explanation
+        return (
+          <div className="flex flex-col">
+            <span className="text-xs font-medium text-gray-700">{val}</span>
+            {expl && (
+              <span className="text-[11px] text-gray-400 truncate max-w-xs" title={expl}>
+                {expl}
+              </span>
+            )}
+          </div>
+        )
       },
-      cell: ({ getValue }) => <span className="text-xs text-gray-500">{getValue()}</span>,
     },
     {
-      id: 'priority_level',
+      id: 'priority',
       header: 'Priority',
-      accessorKey: 'priority_level',
+      accessorKey: 'priority',
       cell: ({ getValue }) => {
-        const v = getValue()
+        const v = getValue() || 'medium'
         return <Badge variant={v}>{v}</Badge>
       },
     },
@@ -118,13 +142,13 @@ function ReviewTable({ jobId }) {
       id: 'priority_score',
       header: 'Score',
       accessorKey: 'priority_score',
-      cell: ({ getValue }) => <span className="text-xs font-mono text-gray-600">{getValue().toFixed(3)}</span>,
+      cell: ({ getValue }) => <span className="text-xs font-mono text-gray-600">{(getValue() || 0).toFixed(3)}</span>,
     },
     {
       id: 'status',
       header: 'Status',
       accessorKey: 'status',
-      cell: ({ getValue }) => <Badge variant={getValue()}>{getValue()}</Badge>,
+      cell: ({ getValue }) => <Badge variant={getValue() || 'pending'}>{getValue() || 'pending'}</Badge>,
     },
   ], [])
 
@@ -141,39 +165,53 @@ function ReviewTable({ jobId }) {
 
   return (
     <div className="space-y-4">
-      {/* Filters */}
-      <div className="flex flex-wrap gap-3 items-center">
-        <div className="relative flex-1 min-w-48">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
-          <input
-            type="search"
-            placeholder="Search by record ID or label..."
-            value={search}
-            onChange={(e) => { setSearch(e.target.value); setPage(1) }}
-            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label="Search records"
-          />
+      {/* Filters and Actions */}
+      <div className="flex flex-wrap gap-3 items-center justify-between">
+        <div className="flex flex-wrap gap-3 items-center flex-1">
+          <div className="relative min-w-48 max-w-xs">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search by ID or label..."
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1) }}
+              className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              aria-label="Search records"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Filter className="w-4 h-4 text-gray-400" aria-hidden="true" />
+            <select
+              value={priorityFilter}
+              onChange={(e) => { setPriorityFilter(e.target.value); setPage(1) }}
+              className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              aria-label="Filter by priority"
+            >
+              {PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+            <select
+              value={statusFilter}
+              onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
+              className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+              aria-label="Filter by status"
+            >
+              {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+          <span className="text-sm text-gray-500">{total.toLocaleString()} records</span>
         </div>
+
         <div className="flex items-center gap-2">
-          <Filter className="w-4 h-4 text-gray-400" aria-hidden="true" />
-          <select
-            value={priorityFilter}
-            onChange={(e) => { setPriorityFilter(e.target.value); setPage(1) }}
-            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label="Filter by priority"
-          >
-            {PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
-          <select
-            value={statusFilter}
-            onChange={(e) => { setStatusFilter(e.target.value); setPage(1) }}
-            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
-            aria-label="Filter by status"
-          >
-            {STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-          </select>
+          {exportError && <span className="text-xs text-red-500">{exportError}</span>}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExport}
+            disabled={isExporting}
+            leftIcon={<Download className="w-4 h-4" />}>
+            {isExporting ? 'Exporting...' : 'Export Cleaned CSV'}
+          </Button>
         </div>
-        <span className="text-sm text-gray-500 ml-auto">{total.toLocaleString()} records</span>
       </div>
 
       {/* Table */}
@@ -202,21 +240,11 @@ function ReviewTable({ jobId }) {
               </tr>
             ))}
           </thead>
-          <tbody className="bg-white divide-y divide-gray-100">
-            {loading ? (
-              Array.from({ length: 8 }).map((_, i) => (
-                <tr key={i}>
-                  {columns.map((_, j) => (
-                    <td key={j} className="px-4 py-3">
-                      <div className="h-3.5 bg-gray-200 rounded animate-pulse w-full" />
-                    </td>
-                  ))}
-                </tr>
-              ))
-            ) : records.length === 0 ? (
+          <tbody className="bg-white divide-y divide-gray-200">
+            {table.getRowModel().rows.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="py-12 text-center text-sm text-gray-500">
-                  No records match your filters.
+                <td colSpan={columns.length} className="px-4 py-8 text-center text-sm text-gray-500">
+                  No records match current filters.
                 </td>
               </tr>
             ) : (
@@ -224,7 +252,7 @@ function ReviewTable({ jobId }) {
                 <tr
                   key={row.id}
                   onClick={() => setSelectedRecord(row.original)}
-                  className="hover:bg-primary-50 cursor-pointer transition-colors"
+                  className="hover:bg-gray-50 cursor-pointer transition-colors focus:outline-none focus-visible:bg-primary-50"
                   tabIndex={0}
                   role="button"
                   aria-label={`View details for record ${row.original.id}`}
@@ -292,7 +320,7 @@ function JobPickerForReview({ jobs }) {
       <EmptyState
         icon={ListChecks}
         title="No completed analyses"
-        description="Complete an analysis job to start reviewing label issues."
+        description="Run an analysis job first before reviewing labels."
         action={<Button onClick={() => navigate('/upload')}>Upload Dataset</Button>}
       />
     )

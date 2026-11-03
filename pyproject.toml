@@ -36,10 +36,8 @@ dev = [
 where = ["src"]
 
 [tool.pytest.ini_options]
-pythonpath = ["src"]
-testpaths = ["tests"]
+pythonpath = ["src", "."]
+testpaths = ["tests", "backend/tests"]
 markers = [
     "slow: marks tests as slow",
 ]
-
-

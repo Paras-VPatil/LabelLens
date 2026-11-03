@@ -2,10 +2,14 @@
 Pytest fixtures and configuration for backend testing.
 """
 
+import os
+import tempfile
 import sys
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
+
+os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
 
 # Ensure src and backend are in python path
 ROOT_DIR = Path(__file__).resolve().parents[2]

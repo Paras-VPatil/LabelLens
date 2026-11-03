@@ -75,3 +75,21 @@ class JobListResponse(BaseModel):
 
     total: int
     jobs: List[JobDetailResponse]
+
+
+class CorrectionApplyRequest(BaseModel):
+    """Payload for manual human review label correction."""
+
+    new_label: Optional[str] = None
+    original_label: Optional[str] = "Unknown"
+    reason: Optional[str] = "Manual correction"
+    reviewer_id: Optional[str] = "human"
+
+
+class CorrectionResponse(BaseModel):
+    """Response for record review modification."""
+
+    success: bool
+    record_id: str
+    status: str
+    version_id: Optional[str] = None

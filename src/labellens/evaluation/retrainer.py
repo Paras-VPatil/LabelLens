@@ -35,6 +35,7 @@ class DownstreamRetrainer:
         random_state: int = 42,
         n_folds: int = 5,
         model_names: Optional[List[str]] = None,
+        n_jobs: int = 1,
     ):
         """
         Initialize DownstreamRetrainer.
@@ -43,9 +44,11 @@ class DownstreamRetrainer:
             random_state: Seed for reproducibility.
             n_folds: Number of Stratified K-Fold splits for cross-validation.
             model_names: List of models to evaluate. Defaults to ['logistic_regression', 'random_forest', 'xgboost'].
+            n_jobs: Number of parallel jobs. Defaults to 1 for robust single-process execution.
         """
         self.random_state = random_state
         self.n_folds = n_folds
+        self.n_jobs = n_jobs
         self.model_names = model_names or [
             "logistic_regression",
             "random_forest",
@@ -64,7 +67,7 @@ class DownstreamRetrainer:
             return RandomForestClassifier(
                 n_estimators=100,
                 random_state=self.random_state,
-                n_jobs=-1,
+                n_jobs=self.n_jobs,
             )
         elif name in ("xgboost", "xgb"):
             return xgb.XGBClassifier(
@@ -72,6 +75,7 @@ class DownstreamRetrainer:
                 learning_rate=0.1,
                 eval_metric="logloss",
                 random_state=self.random_state,
+                n_jobs=self.n_jobs,
             )
         else:
             raise ValueError(f"Unknown model name '{model_name}'. Supported: lr, rf, xgb.")
@@ -110,7 +114,7 @@ class DownstreamRetrainer:
             "f1_macro": "f1_macro",
             "balanced_acc": "balanced_accuracy",
         }
-        cv_results = cross_validate(model, X, y, cv=skf, scoring=scoring)
+        cv_results = cross_validate(model, X, y, cv=skf, scoring=scoring, n_jobs=self.n_jobs)
 
         return {
             "accuracy": float(np.mean(cv_results["test_accuracy"])),

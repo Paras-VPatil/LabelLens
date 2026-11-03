@@ -1,16 +1,32 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router-dom'
-import { ShieldCheck, AlertTriangle, Activity, TrendingUp, ListChecks, Info, ChevronRight } from 'lucide-react'
+import { ShieldCheck, AlertTriangle, Activity, TrendingUp, ListChecks, Info, ChevronRight, Download } from 'lucide-react'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts'
 import { Card, CardHeader, StatCard, Badge, Button, EmptyState, LoadingState, ErrorState, Tooltip } from '../components/ui'
 import { useResults } from '../hooks/useResults'
 import { useJobs } from '../hooks/useJobs'
+import { downloadJobCsv } from '../api/jobs'
 
 const PRIORITY_COLORS = { High: '#ef4444', Medium: '#f59e0b', Low: '#6366f1' }
 const SIGNAL_COLOR = '#6366f1'
 
 function ResultsContent({ results }) {
   const navigate = useNavigate()
+  const [isExporting, setIsExporting] = useState(false)
+  const [exportError, setExportError] = useState(null)
+
+  const handleExport = async () => {
+    setIsExporting(true)
+    setExportError(null)
+    try {
+      await downloadJobCsv(results.job_id)
+    } catch (err) {
+      setExportError(err.message || 'Export failed')
+    } finally {
+      setIsExporting(false)
+    }
+  }
+
   const summary = results.summary || {
     total_records: results.total_candidates || results.profile?.n_samples || 100,
     suspicious_labels: results.ranked_queue?.length || 0,
@@ -52,11 +68,21 @@ function ResultsContent({ results }) {
         <div>
           <h2 className="text-xl font-bold text-gray-900">{results.dataset_name}</h2>
           <p className="text-xs text-gray-500 mt-0.5">Analyzed {new Date(analyzedAt).toLocaleString()}</p>
+          {exportError && <p className="text-xs text-red-500 mt-1">{exportError}</p>}
         </div>
-        <Button onClick={() => navigate(`/review/${results.job_id}`)}
-          rightIcon={<ChevronRight className="w-4 h-4" />}>
-          Review Label Issues
-        </Button>
+        <div className="flex items-center gap-3">
+          <Button
+            variant="outline"
+            onClick={handleExport}
+            disabled={isExporting}
+            leftIcon={<Download className="w-4 h-4" />}>
+            {isExporting ? 'Exporting...' : 'Export Cleaned CSV'}
+          </Button>
+          <Button onClick={() => navigate(`/review/${results.job_id}`)}
+            rightIcon={<ChevronRight className="w-4 h-4" />}>
+            Review Label Issues
+          </Button>
+        </div>
       </div>
 
       {/* Stat cards */}

@@ -1,10 +1,12 @@
 """
-Data Loader supporting CSV, Parquet, and in-memory tabular representations.
+Data Loader supporting CSV, TSV, JSON, JSONL, Parquet, and in-memory tabular representations.
+Backed by pluggable DataAdapters.
 """
 
 from pathlib import Path
 from typing import Union, Tuple, Optional
 import pandas as pd
+from labellens.data.adapters.registry import registry
 
 
 class DataLoader:
@@ -19,28 +21,28 @@ class DataLoader:
         self,
         file_path: Union[str, Path],
         na_values: Optional[Union[str, list]] = None,
-        sep: str = ",",
+        sep: Optional[str] = None,
         header: Optional[Union[int, str]] = "infer",
         names: Optional[list] = None,
+        **kwargs
     ) -> pd.DataFrame:
-        """Load tabular data from CSV or Parquet format."""
+        """Load tabular data using matching format adapter."""
         path = Path(file_path)
         if not path.exists():
             raise FileNotFoundError(f"Dataset not found at: {path}")
 
-        if path.suffix.lower() == ".csv" or path.suffix.lower() == ".data":
-            return pd.read_csv(
-                path,
-                na_values=na_values or ["?", " ?", "nan", "NaN", "null"],
-                skipinitialspace=True,
-                sep=sep,
-                header=header,
-                names=names,
-            )
-        elif path.suffix.lower() in [".parquet", ".pq"]:
-            return pd.read_parquet(path)
-        else:
-            raise ValueError(f"Unsupported file format: {path.suffix}. Expected .csv, .data, or .parquet")
+        adapter = registry.get_adapter(path)
+        load_kwargs = dict(kwargs)
+        if sep is not None:
+            load_kwargs["sep"] = sep
+        if header != "infer":
+            load_kwargs["header"] = header
+        if names is not None:
+            load_kwargs["names"] = names
+        if na_values is not None:
+            load_kwargs["na_values"] = na_values
+
+        return adapter.load(path, **load_kwargs)
 
     def load_builtin_dataset(self, name: str) -> pd.DataFrame:
         """Load standard benchmark dataset (breast_cancer, wine, adult)."""
@@ -109,4 +111,3 @@ class DataLoader:
         X = df.drop(columns=[target_col]).copy()
         y = df[target_col].copy()
         return X, y
-

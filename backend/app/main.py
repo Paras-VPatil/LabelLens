@@ -41,6 +41,12 @@ def create_app() -> FastAPI:
     api_router.include_router(jobs_router)
     app.include_router(api_router)
 
+    # 3. Mount /v1 prefixed routes for official versioned API contract (T1.6)
+    v1_router = APIRouter(prefix="/v1")
+    v1_router.include_router(datasets_router)
+    v1_router.include_router(jobs_router)
+    app.include_router(v1_router)
+
     @app.get("/", tags=["Health"])
     async def root():
         """Root status and API version metadata."""

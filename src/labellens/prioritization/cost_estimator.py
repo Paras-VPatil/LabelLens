@@ -1,6 +1,7 @@
 """
-Review Cost Estimation Wrapper (Owner: Sarthak).
-Delegates to labellens.scoring.review_cost.compute_review_cost.
+Review Cost Estimation Wrapper.
+Delegates to labellens.scoring.review_cost.compute_review_cost for classification,
+and provides unit review cost baseline for continuous regression.
 """
 
 from typing import Any, Dict, Optional
@@ -39,6 +40,11 @@ class ReviewCostEstimator:
         Returns:
             Positive cost vector C of shape (N,) with float64 dtype.
         """
+        if not np.issubdtype(y.dtype, np.integer):
+            # For continuous regression targets without discrete classes,
+            # assign a normalized positive unit review cost baseline
+            return np.ones(len(y), dtype=np.float64)
+
         costs, _ = compute_review_cost(
             X,
             y,

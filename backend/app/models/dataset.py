@@ -4,7 +4,7 @@ Dataset Domain Model.
 
 from enum import Enum
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 
 
@@ -34,7 +34,7 @@ class DatasetModel(BaseModel):
     categorical_columns: List[str] = Field(default_factory=list)
     missing_values_per_column: Dict[str, int] = Field(default_factory=dict)
     total_missing_cells: int = 0
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     status: DatasetStatus = DatasetStatus.READY
     error_message: Optional[str] = None
 

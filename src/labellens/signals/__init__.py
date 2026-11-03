@@ -1,5 +1,5 @@
 """
-Week 2: Detection Signals Module.
+Detection Signals Module.
 Extracts normalized signal score vectors S_i in [0, 1]^N across distinct analytical dimensions.
 """
 
@@ -23,6 +23,8 @@ from labellens.signals.signal_d_outlierness import (
     compute_outlierness_signal,
     save_signal_d_artifacts,
 )
+from labellens.signals.signal_e_conflict import ConflictingLabelSignal
+from labellens.signals.signal_regression import RegressionSignalExtractor
 from labellens.signals.signal_extractor import SignalExtractor
 
 __all__ = [
@@ -39,6 +41,7 @@ __all__ = [
     "OutliernessSignal",
     "compute_outlierness_signal",
     "save_signal_d_artifacts",
+    "ConflictingLabelSignal",
+    "RegressionSignalExtractor",
     "SignalExtractor",
 ]
-

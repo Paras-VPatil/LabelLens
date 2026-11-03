@@ -4,7 +4,7 @@ Job Domain Model for asynchronous pipeline execution.
 
 from enum import Enum
 from typing import Optional, List, Dict, Any
-from datetime import datetime
+from datetime import datetime, timezone
 from pydantic import BaseModel, Field
 
 
@@ -26,6 +26,7 @@ class JobStage(str, Enum):
     PREPARING_RESULTS = "preparing_results"
     COMPLETED = "completed"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class JobStep(BaseModel):
@@ -50,7 +51,7 @@ class JobModel(BaseModel):
     progress_pct: int = 0
     current_step: Optional[str] = None
     steps: List[JobStep] = Field(default_factory=list)
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat() + "Z")
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     started_at: Optional[str] = None
     completed_at: Optional[str] = None
     duration_seconds: Optional[float] = None

@@ -169,6 +169,7 @@ class PriorityRankingEngine:
             "signal_b": signals_dict.get("signal_b", signals_dict.get("neighborhood")),
             "signal_c": signals_dict.get("signal_c", signals_dict.get("disagreement", signals_dict.get("ensemble"))),
             "signal_d": signals_dict.get("signal_d", signals_dict.get("outlierness")),
+            "signal_e": signals_dict.get("signal_e", signals_dict.get("conflict")),
         }
 
         # Determine output length
@@ -224,6 +225,7 @@ class PriorityRankingEngine:
         top_k: Optional[int] = None,
         weights: Optional[Dict[str, float]] = None,
         epsilon: Optional[float] = None,
+        signal_e: Optional[np.ndarray] = None,
     ) -> pd.DataFrame:
         """
         Execute Step 1 through Step 7 of TASK 3.3 Score Fusion & Priority Ranking.
@@ -282,20 +284,21 @@ class PriorityRankingEngine:
         priority_score = self.calculate_priority(benefit, cost, epsilon=eps)
 
         # Step 5 & Step 7: Create and format DataFrame
-        df_rank = pd.DataFrame(
-            {
-                "sample_index": indices,
-                "observed_label": labels,
-                "error_score": error_score,
-                "expected_benefit": benefit,
-                "review_cost": cost,
-                "priority_score": priority_score,
-                "signal_a": sig_a,
-                "signal_b": sig_b,
-                "signal_c": sig_c,
-                "signal_d": sig_d,
-            }
-        )
+        rank_data = {
+            "sample_index": indices,
+            "observed_label": labels,
+            "error_score": error_score,
+            "expected_benefit": benefit,
+            "review_cost": cost,
+            "priority_score": priority_score,
+            "signal_a": sig_a,
+            "signal_b": sig_b,
+            "signal_c": sig_c,
+            "signal_d": sig_d,
+        }
+        if signal_e is not None:
+            rank_data["signal_e"] = np.asarray(signal_e, dtype=np.float64)
+        df_rank = pd.DataFrame(rank_data)
 
         # Sort descending by priority_score
         df_rank = df_rank.sort_values(by="priority_score", ascending=False).reset_index(
@@ -375,6 +378,8 @@ class PriorityRankingEngine:
         else:
             costs = np.ones(n_samples, dtype=np.float64)
 
+        sig_e = signals_dict.get("signal_e", signals_dict.get("conflict", None)) if signals_dict else None
+
         return self.rank(
             signal_a=sig_a,
             signal_b=sig_b,
@@ -387,6 +392,7 @@ class PriorityRankingEngine:
             top_k=top_k,
             weights=weights,
             epsilon=epsilon,
+            signal_e=sig_e,
         )
 
 
