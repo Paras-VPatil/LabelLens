@@ -121,6 +121,16 @@ class DatasetService:
             detected_task = task_type or profile_meta["task_type"]
             detected_target = target_column or getattr(y_raw, "name", "target")
 
+            # Pre-compute distribution previews for candidate columns
+            column_distributions = {}
+            for col in df.columns:
+                try:
+                    if df[col].nunique(dropna=False) <= 50:
+                        vc = df[col].value_counts(dropna=False).head(30)
+                        column_distributions[str(col)] = {str(k): int(v) for k, v in vc.items()}
+                except Exception:
+                    pass
+
             dataset = DatasetModel(
                 id=dataset_id,
                 name=name,
@@ -134,6 +144,7 @@ class DatasetService:
                 num_features=profile_meta["n_features"],
                 classes=classes_list,
                 class_distribution=profile_meta["class_distribution"],
+                column_distributions=column_distributions,
                 numeric_columns=profile_meta["numeric_columns"],
                 categorical_columns=profile_meta["categorical_columns"],
                 missing_values_per_column=profile_meta["missing_values_per_column"],
@@ -182,6 +193,15 @@ class DatasetService:
         ext = path.suffix.lower()
         file_type = self.SUPPORTED_EXTENSIONS.get(ext, "csv")
 
+        column_distributions = {}
+        for col in df.columns:
+            try:
+                if df[col].nunique(dropna=False) <= 50:
+                    vc = df[col].value_counts(dropna=False).head(30)
+                    column_distributions[str(col)] = {str(k): int(v) for k, v in vc.items()}
+            except Exception:
+                pass
+
         dataset = DatasetModel(
             id=dataset_id,
             name=display_name,
@@ -195,6 +215,7 @@ class DatasetService:
             num_features=profile_meta["n_features"],
             classes=classes_list,
             class_distribution=profile_meta["class_distribution"],
+            column_distributions=column_distributions,
             numeric_columns=profile_meta["numeric_columns"],
             categorical_columns=profile_meta["categorical_columns"],
             missing_values_per_column=profile_meta["missing_values_per_column"],
@@ -265,6 +286,37 @@ class DatasetService:
             return self.loader.load_builtin_dataset(builtin_key)
         else:
             return self.loader.load(dataset.file_path)
+
+
+    def profile_target_column(self, dataset: DatasetModel, target_column: str) -> Dict[str, Any]:
+        """Dynamically profile a chosen target column, compute its value distribution and infer task type."""
+        df = self.load_dataframe(dataset)
+        if target_column not in df.columns:
+            raise ValueError(f"Target column '{target_column}' not found in dataset columns.")
+
+        series = df[target_column]
+        n_unique = series.nunique(dropna=False)
+        vc = series.value_counts(dropna=False).head(50)
+        class_dist = {str(k): int(v) for k, v in vc.items()}
+
+        is_numeric = pd.api.types.is_numeric_dtype(series)
+        if is_numeric and n_unique > 20 and pd.api.types.is_float_dtype(series):
+            task_type = "regression"
+        elif n_unique == 2:
+            task_type = "binary"
+        else:
+            task_type = "multiclass"
+
+        return {
+            "dataset_id": dataset.id,
+            "target_column": target_column,
+            "classes": [str(c) for c in class_dist.keys()],
+            "class_distribution": class_dist,
+            "task_type": task_type,
+            "n_unique": n_unique,
+            "is_numeric": bool(is_numeric),
+            "missing_count": int(series.isna().sum()),
+        }
 
 
 dataset_service = DatasetService()

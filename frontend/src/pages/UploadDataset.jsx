@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Upload, FileText, X, CheckCircle, AlertTriangle, ArrowRight, Settings2, Database, AlertCircle } from 'lucide-react'
+import { Upload, FileText, X, CheckCircle, AlertTriangle, ArrowRight, Settings2, Database, AlertCircle, Loader2 } from 'lucide-react'
 import { Button, Card, Badge } from '../components/ui'
 import { datasetService, jobService } from '../services'
 
@@ -21,6 +21,8 @@ export default function UploadDataset() {
   const [dataset, setDataset] = useState(null)
   const [targetColumn, setTargetColumn] = useState('')
   const [taskType, setTaskType] = useState('binary')
+  const [classDistribution, setClassDistribution] = useState({})
+  const [isProfilingTarget, setIsProfilingTarget] = useState(false)
   const [error, setError] = useState(null)
   const inputRef = useRef(null)
   const navigate = useNavigate()
@@ -43,8 +45,10 @@ export default function UploadDataset() {
     try {
       const ds = await datasetService.upload(f, setUploadProgress)
       setDataset(ds)
-      setTargetColumn(ds.target_column || '')
+      const detectedTarget = ds.target_column || ''
+      setTargetColumn(detectedTarget)
       setTaskType(ds.task_type || (ds.classes?.length > 2 ? 'multiclass' : 'binary'))
+      setClassDistribution(ds.class_distribution || {})
       setStage('validating')
       await datasetService.validate(ds.id)
       setStage('ready')
@@ -53,6 +57,36 @@ export default function UploadDataset() {
       setStage('error')
     }
   }, [])
+
+  const handleTargetColumnChange = async (newCol) => {
+    setTargetColumn(newCol)
+
+    // 1. Instant update if precomputed in dataset
+    if (dataset?.column_distributions && dataset.column_distributions[newCol]) {
+      const preDist = dataset.column_distributions[newCol]
+      setClassDistribution(preDist)
+      const numCls = Object.keys(preDist).length
+      setTaskType(numCls > 2 ? 'multiclass' : 'binary')
+    }
+
+    // 2. Fetch fresh dynamic profile from backend API
+    if (dataset?.id && newCol) {
+      setIsProfilingTarget(true)
+      try {
+        const prof = await datasetService.profileTarget(dataset.id, newCol)
+        if (prof?.class_distribution) {
+          setClassDistribution(prof.class_distribution)
+          if (prof.task_type) {
+            setTaskType(prof.task_type)
+          }
+        }
+      } catch (err) {
+        console.warn('Could not profile target column:', err)
+      } finally {
+        setIsProfilingTarget(false)
+      }
+    }
+  }
 
   const handleDrop = useCallback((e) => {
     e.preventDefault()
@@ -86,6 +120,8 @@ export default function UploadDataset() {
     setFile(null); setDataset(null); setStage('idle'); setError(null); setUploadProgress(0)
     setTargetColumn('')
     setTaskType('binary')
+    setClassDistribution({})
+    setIsProfilingTarget(false)
   }
 
   // Derive all available columns
@@ -243,12 +279,12 @@ export default function UploadDataset() {
                   <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.categorical_columns?.length ?? 0}</p>
                 </div>
                 <div className="bg-gray-50 border border-gray-100 rounded-lg p-2.5">
-                  <p className="text-xs text-gray-500">Detected Classes</p>
-                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{dataset.classes?.length ?? 0}</p>
+                  <p className="text-xs text-gray-500">Target Classes</p>
+                  <p className="text-sm font-semibold text-gray-900 mt-0.5">{Object.keys(classDistribution).length}</p>
                 </div>
               </div>
 
-              {/* T0.4 Target Column & Task Type Confirmation Form */}
+              {/* Target Column & Task Type Confirmation Form */}
               <div className="border border-gray-200 rounded-lg p-4 space-y-4 bg-white">
                 <div className="flex items-center gap-2 text-sm font-semibold text-gray-900 border-b border-gray-100 pb-2">
                   <Settings2 className="w-4 h-4 text-primary-600" />
@@ -263,7 +299,7 @@ export default function UploadDataset() {
                     <select
                       id="target-col-select"
                       value={targetColumn}
-                      onChange={(e) => setTargetColumn(e.target.value)}
+                      onChange={(e) => handleTargetColumnChange(e.target.value)}
                       className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-primary-500 focus:border-primary-500"
                     >
                       {allColumns.length > 0 ? (
@@ -281,7 +317,7 @@ export default function UploadDataset() {
 
                   <div>
                     <label htmlFor="task-type-select" className="block text-xs font-medium text-gray-700 mb-1">
-                      Classification Task Type
+                      Task Type
                     </label>
                     <select
                       id="task-type-select"
@@ -291,21 +327,43 @@ export default function UploadDataset() {
                     >
                       <option value="binary">Binary Classification</option>
                       <option value="multiclass">Multiclass Classification</option>
+                      <option value="regression">Continuous Regression</option>
                     </select>
                     <p className="text-xs text-gray-400 mt-1">Determines baseline model architecture & metrics.</p>
                   </div>
                 </div>
 
                 {/* Class distribution preview */}
-                {dataset.class_distribution && Object.keys(dataset.class_distribution).length > 0 && (
+                {classDistribution && Object.keys(classDistribution).length > 0 && (
                   <div>
-                    <p className="text-xs font-medium text-gray-600 mb-1.5">Class Label Counts:</p>
-                    <div className="flex flex-wrap gap-2">
-                      {Object.entries(dataset.class_distribution).map(([cls, cnt]) => (
-                        <span key={cls} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-800">
-                          Class <code className="mx-1 text-primary-700">{cls}</code>: {cnt.toLocaleString()}
+                    <div className="flex items-center justify-between mb-1.5">
+                      <p className="text-xs font-medium text-gray-700 flex items-center gap-1.5">
+                        <span>Class Label Counts for</span>
+                        <code className="text-primary-700 font-semibold px-1 py-0.5 bg-primary-50 rounded">{targetColumn}</code>
+                        <span className="text-gray-400">({Object.keys(classDistribution).length} unique value{Object.keys(classDistribution).length === 1 ? '' : 's'})</span>
+                      </p>
+                      {isProfilingTarget && (
+                        <span className="text-[11px] text-primary-600 animate-pulse font-medium">Updating...</span>
+                      )}
+                    </div>
+
+                    {Object.keys(classDistribution).length > 20 && (
+                      <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mb-1.5">
+                        High cardinality detected ({Object.keys(classDistribution).length} unique values). Showing top 20 frequent labels below. If this is an ID or continuous date/number, consider selecting your actual target category column.
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto p-2 bg-gray-50 border border-gray-100 rounded-lg">
+                      {Object.entries(classDistribution).slice(0, 20).map(([cls, cnt]) => (
+                        <span key={cls} className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-white border border-gray-200 text-gray-800 shadow-sm">
+                          Class <code className="mx-1 text-primary-700 font-bold">{cls || '""'}</code>: {cnt.toLocaleString()}
                         </span>
                       ))}
+                      {Object.keys(classDistribution).length > 20 && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs text-gray-500 italic">
+                          +{Object.keys(classDistribution).length - 20} more...
+                        </span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -337,7 +395,7 @@ export default function UploadDataset() {
         <p className="text-xs font-semibold text-gray-600 mb-2">What happens after confirmation?</p>
         <ol className="text-xs text-gray-500 space-y-1 list-decimal list-inside">
           <li>Dataset features are scaled and out-of-fold cross-validated baseline models are trained.</li>
-          <li>Four detection signals (Uncertainty, Neighborhood, Ensemble Disagreement, Outlierness) are extracted.</li>
+          <li>Five detection signals (Uncertainty, Neighborhood, Ensemble Disagreement, Outlierness, Duplicate Conflicts) are extracted.</li>
           <li>Candidate records are scored via benefit-cost fusion and placed in your Review Queue.</li>
           <li>Immutable dataset version <code className="text-primary-700">D_0</code> is created for audit tracking.</li>
         </ol>

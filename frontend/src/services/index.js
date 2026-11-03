@@ -33,6 +33,7 @@ export const datasetService = {
   get: d.getDataset,
   delete: d.deleteDataset,
   validate: d.validateDataset,
+  profileTarget: d.profileTarget || realDatasets.profileTarget,
 }
 
 // Job Service

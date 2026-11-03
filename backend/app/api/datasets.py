@@ -188,3 +188,24 @@ async def validate_dataset(dataset_id: str):
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Validation failed: {str(e)}",
         )
+
+@router.get(
+    "/{dataset_id}/profile-target",
+    summary="Profile Target Column",
+    description="Get real class distribution and task type recommendations for a specific target column.",
+)
+async def profile_target_column(dataset_id: str, target_column: str = Query(..., description="Target column to profile")):
+    """Dynamically profile a target column and return real class distribution."""
+    dataset = dataset_service.get_dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Dataset with ID '{dataset_id}' not found.",
+        )
+    try:
+        return dataset_service.profile_target_column(dataset, target_column)
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )

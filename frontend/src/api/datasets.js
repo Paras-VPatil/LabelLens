@@ -23,3 +23,6 @@ export const getDataset = async (id) => apiClient.get(`/api/datasets/${id}`)
 export const deleteDataset = async (id) => apiClient.delete(`/api/datasets/${id}`)
 
 export const validateDataset = async (id) => apiClient.post(`/api/datasets/${id}/validate`)
+
+export const profileTarget = async (id, targetColumn) =>
+  apiClient.get(`/api/datasets/${id}/profile-target`, { params: { target_column: targetColumn } })

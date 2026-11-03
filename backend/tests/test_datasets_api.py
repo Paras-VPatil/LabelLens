@@ -106,3 +106,34 @@ def test_delete_dataset(client, sample_csv_bytes):
     # Ensure 404 after deletion
     get_res = client.get(f"/datasets/{ds_id}")
     assert get_res.status_code == 404
+
+def test_profile_target_column_endpoint(client, sample_csv_bytes):
+    """Test dynamically profiling target columns on a dataset."""
+    # Test on builtin dataset ds-breast-cancer
+    res = client.get("/api/datasets/ds-breast-cancer/profile-target?target_column=target")
+    assert res.status_code == 200
+    profile = res.json()
+    assert profile["target_column"] == "target"
+    assert profile["task_type"] == "binary"
+    assert profile["n_unique"] == 2
+    assert set(profile["classes"]) == {"0", "1"}
+    assert "class_distribution" in profile
+    assert profile["class_distribution"]["0"] + profile["class_distribution"]["1"] == 569
+
+    # Test invalid column returns 400
+    res_err = client.get("/api/datasets/ds-breast-cancer/profile-target?target_column=non_existent_col")
+    assert res_err.status_code == 400
+    assert "not found" in res_err.json()["detail"].lower()
+
+    # Test uploading dataset includes precomputed column_distributions
+    files = {"file": ("profile_test.csv", sample_csv_bytes, "text/csv")}
+    upload_res = client.post("/api/datasets", files=files)
+    assert upload_res.status_code == 201
+    data = upload_res.json()
+    assert "column_distributions" in data
+    assert "target" in data["column_distributions"]
+    assert data["column_distributions"]["target"] == {"0": 6, "1": 6}
+
+    # Clean up
+    client.delete(f"/api/datasets/{data['id']}")
+

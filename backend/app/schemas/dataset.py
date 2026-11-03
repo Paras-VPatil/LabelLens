@@ -30,6 +30,7 @@ class DatasetResponse(BaseModel):
     size_bytes: int = 0
     classes: List[str] = Field(default_factory=list)
     class_distribution: Dict[str, int] = Field(default_factory=dict)
+    column_distributions: Dict[str, Dict[str, int]] = Field(default_factory=dict)
     numeric_columns: List[str] = Field(default_factory=list)
     categorical_columns: List[str] = Field(default_factory=list)
     missing_values_per_column: Dict[str, int] = Field(default_factory=dict)
@@ -58,6 +59,7 @@ class DatasetValidateResponse(BaseModel):
     num_samples: int
     num_features: int
     task_type: str
-    num_classes: int
-    issues: List[str] = Field(default_factory=list)
-    warnings: List[str] = Field(default_factory=list)
+    target_distribution: Dict[str, int]
+    missing_cells: int
+    issues: List[str]
+    checked_at: str

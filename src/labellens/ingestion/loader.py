@@ -95,15 +95,27 @@ class DataLoader:
         """Split dataframe into feature matrix X and target vector y."""
         target_col = target_column or self.target_column
         if target_col is None:
-            # Default fallback target logic
-            if "target" in df.columns:
-                target_col = "target"
-            elif "income" in df.columns:
-                target_col = "income"
-            elif "diagnosis" in df.columns:
-                target_col = "diagnosis"
-            else:
-                target_col = df.columns[-1]
+            # Common canonical target names
+            common_targets = [
+                "target", "label", "class", "diagnosis", "income",
+                "churn", "status", "outcome", "y", "response", "category"
+            ]
+            for candidate in common_targets:
+                if candidate in df.columns:
+                    target_col = candidate
+                    break
+
+            if target_col is None:
+                import re
+                date_id_pattern = re.compile(r"(date|time|timestamp|id|uuid|guid|row|index)", re.IGNORECASE)
+                candidates = [c for c in df.columns if not date_id_pattern.search(str(c))]
+                suitable = [c for c in candidates if 2 <= df[c].nunique(dropna=False) <= 20]
+                if suitable:
+                    target_col = suitable[-1]
+                elif candidates:
+                    target_col = candidates[-1]
+                else:
+                    target_col = df.columns[-1]
 
         if target_col not in df.columns:
             raise ValueError(f"Target column '{target_col}' not found in dataframe.")

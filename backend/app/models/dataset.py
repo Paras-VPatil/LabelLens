@@ -30,6 +30,7 @@ class DatasetModel(BaseModel):
     num_features: int = 0
     classes: List[str] = Field(default_factory=list)
     class_distribution: Dict[str, int] = Field(default_factory=dict)
+    column_distributions: Dict[str, Dict[str, int]] = Field(default_factory=dict)
     numeric_columns: List[str] = Field(default_factory=list)
     categorical_columns: List[str] = Field(default_factory=list)
     missing_values_per_column: Dict[str, int] = Field(default_factory=dict)
