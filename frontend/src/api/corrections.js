@@ -9,6 +9,9 @@ export const getRecord = async (jobId, recordId) =>
 export const listCorrections = async (jobId, params = {}) =>
   apiClient.get(`/api/jobs/${jobId}/corrections`, { params })
 
+export const getCorrectionsSummary = async () =>
+  apiClient.get('/api/jobs/corrections-summary')
+
 export const applyCorrection = async (jobId, recordId, payload) =>
   apiClient.post(`/api/jobs/${jobId}/records/${recordId}/correct`, payload)
 

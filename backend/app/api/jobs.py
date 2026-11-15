@@ -32,6 +32,24 @@ from labellens.evaluation.retrainer import DownstreamRetrainer
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 
+# NOTE: static routes MUST be declared before /{job_id} wildcard routes
+@router.get("/corrections-summary", summary="Correction counts for all jobs")
+def corrections_summary():
+    """Return {job_id, count} for every job that has at least one correction.
+    Must be declared BEFORE /{job_id} routes to avoid being swallowed by the wildcard."""
+    all_jobs = job_service.list_jobs()
+    job_list = all_jobs if isinstance(all_jobs, list) else (all_jobs.get("jobs") or [])
+    result = []
+    for j in job_list:
+        jid = j.get("id") if isinstance(j, dict) else getattr(j, "id", None)
+        if not jid:
+            continue
+        corrs = storage.get_corrections(jid)
+        if corrs:
+            result.append({"job_id": jid, "count": len(corrs)})
+    return {"summary": result}
+
+
 @router.post(
     "",
     response_model=JobCreateResponse,
@@ -563,6 +581,8 @@ def get_signals_metadata(job_id: str):
             "total_count": len(signals_data.get("signal_e", [])),
         },
     ]
+
+
 
 
 @router.get("/{job_id}/corrections", summary="List Job Corrections")
