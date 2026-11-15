@@ -808,7 +808,7 @@ def export_dataset_csv(job_id: str):
         all_records = _build_queue_records(job_id, results)
         record_index_map = {r["id"]: r["sample_index"] for r in all_records}
         for corr in corrections:
-            if corr.get("status") in ("applied", "corrected"):
+            if corr.get("action") in ("applied", "relabel") or corr.get("status") in ("applied", "corrected", "relabel"):
                 rec_id = corr.get("record_id")
                 new_label = corr.get("corrected_label")
                 s_idx = record_index_map.get(rec_id)
@@ -919,7 +919,7 @@ async def download_corrected_csv(job_id: str):
     all_records = _build_queue_records(job_id, results)
     record_index_map = {r["id"]: r["sample_index"] for r in all_records}
 
-    applied = [c for c in corrections if c.get("status") == "applied"]
+    applied = [c for c in corrections if c.get("action") in ("applied", "relabel") or c.get("status") in ("applied", "relabel")]
     for corr in applied:
         rec_id = corr.get("record_id")
         new_label = corr.get("corrected_label")

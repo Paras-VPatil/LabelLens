@@ -398,6 +398,23 @@ class StorageManager:
     def save_correction(self, job_id: str, correction: Dict[str, Any]):
         with self._lock:
             with db_session(self._db_path) as conn:
+                # Accept both old names (action/reviewer/timestamp) and
+                # new frontend-facing names (status/reviewer_id/corrected_at)
+                action_val = (
+                    correction.get("action")
+                    or correction.get("status")
+                    or "relabel"
+                )
+                reviewer_val = (
+                    correction.get("reviewer")
+                    or correction.get("reviewer_id")
+                    or "human_reviewer"
+                )
+                timestamp_val = (
+                    correction.get("timestamp")
+                    or correction.get("corrected_at")
+                    or ""
+                )
                 conn.execute("""
                     INSERT INTO corrections (
                         job_id, record_id, original_label, corrected_label,
@@ -408,10 +425,10 @@ class StorageManager:
                     str(correction.get("record_id", "")),
                     str(correction.get("original_label", "")),
                     str(correction.get("corrected_label", "")),
-                    str(correction.get("action", "relabel")),
-                    str(correction.get("reviewer", "human_reviewer")),
-                    str(correction.get("timestamp", "")),
-                    correction.get("notes"),
+                    str(action_val),
+                    str(reviewer_val),
+                    str(timestamp_val),
+                    correction.get("notes") or correction.get("reason"),
                     correction.get("confidence"),
                     correction.get("priority_score"),
                 ))
