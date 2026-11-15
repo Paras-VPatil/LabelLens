@@ -319,6 +319,7 @@ def _build_queue_records(job_id: str, results: dict) -> list:
 
 
 @router.get("/{job_id}/queue", summary="Get Review Queue")
+@router.get("/{job_id}/review-queue", summary="Get Review Queue", include_in_schema=False)
 def get_review_queue(
     job_id: str,
     page: int = Query(1, ge=1),
@@ -566,9 +567,32 @@ def get_signals_metadata(job_id: str):
 
 @router.get("/{job_id}/corrections", summary="List Job Corrections")
 def list_job_corrections(job_id: str):
-    """Retrieve history of manual corrections."""
+    """Retrieve history of manual corrections, normalised for the frontend."""
     corrs = storage.get_corrections(job_id)
-    return {"corrections": corrs, "total": len(corrs)}
+
+    # Normalise DB column names → frontend field names
+    # DB:  action | reviewer | timestamp | notes | confidence | priority_score
+    # FE:  status | reviewer_id | corrected_at | ...
+    normalised = []
+    for c in corrs:
+        normalised.append({
+            "id": c.get("id"),
+            "record_id": c.get("record_id", ""),
+            "original_label": c.get("original_label", ""),
+            "corrected_label": c.get("corrected_label", ""),
+            # Map action → status (treat "relabel"/"applied" both as "applied")
+            "status": c.get("status") or (
+                "applied" if c.get("action") in ("applied", "relabel") else c.get("action", "applied")
+            ),
+            "reviewer_id": c.get("reviewer_id") or c.get("reviewer", "human"),
+            # Map timestamp → corrected_at
+            "corrected_at": c.get("corrected_at") or c.get("timestamp") or "",
+            "confidence": c.get("confidence"),
+            "priority_score": c.get("priority_score"),
+            "notes": c.get("notes", ""),
+        })
+
+    return {"corrections": normalised, "total": len(normalised)}
 
 
 @router.get("/{job_id}/benchmark", summary="Get Recovery Benchmark")
@@ -749,26 +773,48 @@ def export_dataset_csv(job_id: str):
             detail=f"Dataset '{job.dataset_id}' not found.",
         )
 
-    vm = storage.get_version_manager(job_id)
-    latest_v = vm.get_latest_version()
-
     # Load base DataFrame
     df = dataset_service.load_dataframe(dataset)
     target_col = dataset.target_column or "target"
 
+    vm = storage.get_version_manager(job_id)
+    latest_v = None
+    if vm:
+        if hasattr(vm, "get_latest_version"):
+            latest_v = vm.get_latest_version()
+        elif hasattr(vm, "versions") and vm.versions:
+            latest_v = list(vm.versions.values())[-1]
+
     # If corrections exist in VersionManager, apply them to the DataFrame
-    if latest_v and latest_v.version_id != "D_0":
-        y_latest = latest_v.y
-        if len(y_latest) == len(df):
-            job_arrays = storage.get_job_arrays(job_id)
-            le = job_arrays.get("label_encoder") if job_arrays else None
-            if le is not None and hasattr(le, "inverse_transform"):
-                try:
-                    df[target_col] = le.inverse_transform(y_latest)
-                except Exception:
+    if latest_v:
+        ver_id = latest_v.get("version_id") if isinstance(latest_v, dict) else getattr(latest_v, "version_id", None)
+        y_latest = latest_v.get("y") if isinstance(latest_v, dict) else getattr(latest_v, "y", None)
+        if ver_id and ver_id != "D_0" and y_latest is not None:
+            if len(y_latest) == len(df):
+                job_arrays = storage.get_job_arrays(job_id)
+                le = job_arrays.get("label_encoder") if job_arrays else None
+                if le is not None and hasattr(le, "inverse_transform"):
+                    try:
+                        df[target_col] = le.inverse_transform(y_latest)
+                    except Exception:
+                        df[target_col] = y_latest
+                else:
                     df[target_col] = y_latest
-            else:
-                df[target_col] = y_latest
+
+    # Also merge any corrections saved directly in storage
+    corrections = storage.get_corrections(job_id)
+    results = storage.get_results(job.result_id) if job.result_id else None
+    if results and corrections:
+        all_records = _build_queue_records(job_id, results)
+        record_index_map = {r["id"]: r["sample_index"] for r in all_records}
+        for corr in corrections:
+            if corr.get("status") in ("applied", "corrected"):
+                rec_id = corr.get("record_id")
+                new_label = corr.get("corrected_label")
+                s_idx = record_index_map.get(rec_id)
+                if s_idx is not None and new_label is not None and target_col in df.columns:
+                    if 0 <= s_idx < len(df):
+                        df.at[s_idx, target_col] = new_label
 
     # Sanitize for formula injection (T1.5)
     from labellens.data.adapters.csv_adapter import sanitize_formula_injection

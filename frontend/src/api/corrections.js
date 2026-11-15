@@ -1,4 +1,4 @@
-import apiClient, { BASE_URL } from './client'
+import apiClient from './client'
 
 export const getReviewQueue = async (jobId, params = {}) =>
   apiClient.get(`/api/jobs/${jobId}/review-queue`, { params })
@@ -26,11 +26,11 @@ export const getBenchmark = async (jobId) =>
 
 /**
  * Download corrected dataset CSV as a Blob for saving.
- * Uses fetch directly to get binary content.
+ * Uses axios apiClient (respects BASE_URL and timeout settings).
  */
 export const downloadCorrectedCsv = async (jobId) => {
-  const base = BASE_URL || 'http://localhost:8000'
-  const response = await fetch(`${base}/api/jobs/${jobId}/download-corrected-csv`)
-  if (!response.ok) throw new Error(`Download failed: ${response.statusText}`)
-  return response.blob()
+  const blob = await apiClient.get(`/api/jobs/${jobId}/download-corrected-csv`, {
+    responseType: 'blob',
+  })
+  return blob
 }
