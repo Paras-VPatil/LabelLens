@@ -3,7 +3,7 @@ import axios from 'axios'
 // Toggle this to false to connect to real FastAPI backend
 export const USE_MOCK = false
 
-export const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8001'
+export const BASE_URL = import.meta.env.VITE_API_URL || ''
 
 const apiClient = axios.create({
   baseURL: BASE_URL,
