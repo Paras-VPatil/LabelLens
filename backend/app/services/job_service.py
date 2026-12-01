@@ -105,6 +105,7 @@ class JobService:
             "job_id": job.id,
             "status": job.status,
             "stage": job.stage,
+            "progress": job.progress_pct,
             "progress_pct": job.progress_pct,
             "current_step": job.current_step,
             "duration_seconds": job.duration_seconds,

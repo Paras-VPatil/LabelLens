@@ -1,0 +1,6 @@
+# Licensing Status — TODO
+
+No open-source license has been selected yet for LabelLens.
+Before public release or tagging v0.1, the project owners must select and commit
+an appropriate license file (`LICENSE`), such as MIT, Apache-2.0, or BSD-3-Clause,
+and verify license compatibility of all dependencies and bundled dataset references.

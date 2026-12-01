@@ -30,6 +30,7 @@ class JobStatusResponse(BaseModel):
     stage: str
     progress: int  # 0 to 100
     progress_pct: Optional[int] = None
+    progress_pct: Optional[int] = None
     current_step: Optional[str] = None
     error: Optional[str] = None
 
