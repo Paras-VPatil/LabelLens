@@ -412,7 +412,7 @@ class JobService:
             high_count = priority_levels.count("high")
             med_count = priority_levels.count("medium")
             low_count = priority_levels.count("low")
-            suspicious_count = len(ranked_queue)
+            suspicious_count = high_count + med_count
 
             # 3. Principled Noise Estimation (Confident-Learning style)
             n_samples = len(y_clean)

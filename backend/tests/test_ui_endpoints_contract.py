@@ -13,7 +13,8 @@ def test_full_ui_api_workflow(client):
         run_in_background=False,
     )
 
-    # 1. Summary-only results endpoint returns fast lightweight payload with signal_definitions
+    # 1. Summary-only results endpoint matches full results counts and omits heavy blobs
+    res_full = client.get(f"/api/jobs/{job.id}/results").json()
     res_summary = client.get(f"/api/jobs/{job.id}/results", params={"summary_only": True})
     assert res_summary.status_code == 200
     summary_data = res_summary.json()
@@ -23,6 +24,12 @@ def test_full_ui_api_workflow(client):
     assert "ranked_queue" not in summary_data
     assert len(summary_data["signal_definitions"]) >= 4
     assert summary_data["summary"]["total_records"] == 178
+    assert summary_data["summary"]["suspicious_labels"] == (
+        summary_data["summary"]["high_priority"] + summary_data["summary"]["medium_priority"]
+    )
+    assert summary_data["summary"]["suspicious_labels"] == res_full["summary"]["suspicious_labels"]
+    assert summary_data["summary"]["high_priority"] == res_full["summary"]["high_priority"]
+    assert summary_data["summary"]["medium_priority"] == res_full["summary"]["medium_priority"]
 
     # 2. Both /queue and /review-queue routes work and return UI-compatible records
     q_res = client.get(f"/api/jobs/{job.id}/review-queue", params={"page": 1, "pageSize": 10})

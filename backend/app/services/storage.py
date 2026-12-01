@@ -378,11 +378,56 @@ class StorageManager:
     # ------------------ Results Operations ------------------
     @staticmethod
     def _build_lightweight_summary(results: Dict[str, Any]) -> Dict[str, Any]:
-        """Extract lightweight result metadata without large per-row/matrix payloads."""
+        """Extract lightweight result metadata and sync canonical priority/suspicious counts."""
         heavy_keys = {"ranked_queue", "signals", "oof_probs"}
         summary_doc = {k: v for k, v in results.items() if k not in heavy_keys}
-        if "total_candidates" not in summary_doc:
-            summary_doc["total_candidates"] = len(results.get("ranked_queue", []))
+        raw_queue = results.get("ranked_queue")
+        existing_summary = dict(summary_doc.get("summary") or {})
+
+        if isinstance(raw_queue, list) and len(raw_queue) > 0:
+            classes_list = results.get("classes") or []
+            high_count = 0
+            med_count = 0
+            low_count = 0
+            for r in raw_queue:
+                p_score = float(r.get("priority_score", 0.0))
+                e_score = float(r.get("error_score", 0.0))
+                act = r.get("actual_label")
+                if act is None or act == "":
+                    obs_raw = str(r.get("observed_label", ""))
+                    if obs_raw.isdigit() and classes_list and int(obs_raw) < len(classes_list):
+                        act = str(classes_list[int(obs_raw)])
+                    else:
+                        act = obs_raw
+                else:
+                    act = str(act)
+                pred = str(r.get("predicted_label") or r.get("suggested_label") or act)
+                is_mismatch = bool(act and pred and act != pred)
+                if p_score >= 0.65 or (e_score >= 0.65 and is_mismatch):
+                    high_count += 1
+                elif p_score >= 0.35 or e_score >= 0.40:
+                    med_count += 1
+                else:
+                    low_count += 1
+
+            total_recs = len(raw_queue)
+            suspicious_count = high_count + med_count
+            existing_summary.update({
+                "total_records": total_recs,
+                "suspicious_labels": suspicious_count,
+                "high_priority": high_count,
+                "medium_priority": med_count,
+                "low_priority": low_count,
+            })
+            summary_doc["summary"] = existing_summary
+            summary_doc["priority_distribution"] = [
+                {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+                {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+                {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
+            ]
+            summary_doc["total_candidates"] = total_recs
+        elif "total_candidates" not in summary_doc:
+            summary_doc["total_candidates"] = int(existing_summary.get("total_records", 0))
         return summary_doc
 
     def save_results(self, result_id: str, results: Dict[str, Any]):
