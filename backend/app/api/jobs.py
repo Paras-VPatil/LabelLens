@@ -32,6 +32,24 @@ from labellens.evaluation.retrainer import DownstreamRetrainer
 router = APIRouter(prefix="/jobs", tags=["Jobs"])
 
 
+# NOTE: static routes MUST be declared before /{job_id} wildcard routes
+@router.get("/corrections-summary", summary="Correction counts for all jobs")
+def corrections_summary():
+    """Return {job_id, count} for every job that has at least one correction.
+    Must be declared BEFORE /{job_id} routes to avoid being swallowed by the wildcard."""
+    all_jobs = job_service.list_jobs()
+    job_list = all_jobs if isinstance(all_jobs, list) else (all_jobs.get("jobs") or [])
+    result = []
+    for j in job_list:
+        jid = j.get("id") if isinstance(j, dict) else getattr(j, "id", None)
+        if not jid:
+            continue
+        corrs = storage.get_corrections(jid)
+        if corrs:
+            result.append({"job_id": jid, "count": len(corrs)})
+    return {"summary": result}
+
+
 @router.post(
     "",
     response_model=JobCreateResponse,
@@ -843,11 +861,36 @@ def get_signals_metadata(job_id: str):
     ]
 
 
+
+
 @router.get("/{job_id}/corrections", summary="List Job Corrections")
 def list_job_corrections(job_id: str):
-    """Retrieve history of manual corrections."""
+    """Retrieve history of manual corrections, normalised for the frontend."""
     corrs = storage.get_corrections(job_id)
-    return {"corrections": corrs, "total": len(corrs)}
+
+    # Normalise DB column names → frontend field names
+    # DB:  action | reviewer | timestamp | notes | confidence | priority_score
+    # FE:  status | reviewer_id | corrected_at | ...
+    normalised = []
+    for c in corrs:
+        normalised.append({
+            "id": c.get("id"),
+            "record_id": c.get("record_id", ""),
+            "original_label": c.get("original_label", ""),
+            "corrected_label": c.get("corrected_label", ""),
+            # Map action → status (treat "relabel"/"applied" both as "applied")
+            "status": c.get("status") or (
+                "applied" if c.get("action") in ("applied", "relabel") else c.get("action", "applied")
+            ),
+            "reviewer_id": c.get("reviewer_id") or c.get("reviewer", "human"),
+            # Map timestamp → corrected_at
+            "corrected_at": c.get("corrected_at") or c.get("timestamp") or "",
+            "confidence": c.get("confidence"),
+            "priority_score": c.get("priority_score"),
+            "notes": c.get("notes", ""),
+        })
+
+    return {"corrections": normalised, "total": len(normalised)}
 
 
 @router.get("/{job_id}/benchmark", summary="Get Recovery Benchmark")

@@ -64,3 +64,10 @@ class DatasetVersionManager:
         if version_id not in self.versions:
             raise KeyError(f"Version '{version_id}' not registered.")
         return self.versions[version_id]
+
+    def get_latest_version(self) -> Optional[Dict[str, Any]]:
+        """Retrieve the latest registered dataset version."""
+        if not self.versions:
+            return None
+        latest_key = list(self.versions.keys())[-1]
+        return self.versions[latest_key]

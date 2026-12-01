@@ -64,6 +64,7 @@ export const reviewService = {
 // Corrections Service
 export const correctionService = {
   list: c.listCorrections,
+  getSummary: c.getCorrectionsSummary,
   getBenchmark: c.getBenchmark,
   downloadCorrectedCsv: c.downloadCorrectedCsv, // new: download corrected dataset CSV
 }

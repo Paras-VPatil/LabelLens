@@ -3,7 +3,7 @@ import axios from 'axios'
 // Toggle this or set VITE_USE_MOCK=true in environment to use mock data
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
 
-export const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+export const BASE_URL = import.meta.env.VITE_API_URL || ''
 
 const apiClient = axios.create({
   baseURL: BASE_URL,

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useEffect } from 'react'
 import { Search, CheckSquare, Download, AlertTriangle } from 'lucide-react'
 import { Badge, Button, EmptyState, LoadingState, ErrorState } from '../components/ui'
 import { useCorrections } from '../hooks/useCorrections'
@@ -9,10 +9,41 @@ export default function Corrections() {
   const { jobs } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
   const completedJobs = jobList.filter((j) => j.status === 'completed')
-  const [selectedJobId, setSelectedJobId] = useState('')
 
-  // pick the first completed job by default once jobs load
-  const jobId = selectedJobId || completedJobs[0]?.id
+  const [selectedJobId, setSelectedJobId] = useState('')
+  // Map of job_id -> correction count from summary endpoint
+  const [corrCountMap, setCorrCountMap] = useState({})
+  const [summaryLoaded, setSummaryLoaded] = useState(false)
+
+  // Fetch correction counts for all jobs once
+  useEffect(() => {
+    correctionService.getSummary()
+      .then((res) => {
+        const map = {}
+        const summary = res?.summary || []
+        summary.forEach(({ job_id, count }) => { map[job_id] = count })
+        setCorrCountMap(map)
+        setSummaryLoaded(true)
+      })
+      .catch(() => setSummaryLoaded(true)) // fail silently, still show jobs
+  }, [])
+
+  // Sort completed jobs: jobs with corrections first, then the rest
+  const sortedJobs = summaryLoaded
+    ? [
+        ...completedJobs.filter((j) => (corrCountMap[j.id] || 0) > 0),
+        ...completedJobs.filter((j) => !(corrCountMap[j.id] || 0)),
+      ]
+    : completedJobs
+
+  // Auto-select the first job with corrections once summary is loaded
+  useEffect(() => {
+    if (!summaryLoaded || selectedJobId) return
+    const firstWithCorr = completedJobs.find((j) => (corrCountMap[j.id] || 0) > 0)
+    if (firstWithCorr) setSelectedJobId(firstWithCorr.id)
+  }, [summaryLoaded, corrCountMap, completedJobs, selectedJobId])
+
+  const jobId = selectedJobId || sortedJobs[0]?.id
 
   const { corrections, total, loading, error, refetch } = useCorrections(jobId)
   const [search, setSearch] = useState('')
@@ -46,11 +77,9 @@ export default function Corrections() {
   if (error) return <ErrorState message={error} onRetry={refetch} />
 
   const safeCorrections = Array.isArray(corrections) ? corrections : []
-  // Count corrections that are applied/corrected (either status counts for download)
   const appliedCount = safeCorrections.filter(
     (c) => c.status === 'applied' || c.status === 'corrected'
   ).length
-  const hasAnyCorrections = safeCorrections.length > 0
   const filtered = safeCorrections.filter(
     (c) =>
       !search ||
@@ -67,16 +96,20 @@ export default function Corrections() {
           <p className="text-sm text-gray-500 mt-0.5">{total} correction{total !== 1 ? 's' : ''} applied</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
-          {completedJobs.length > 1 && (
+          {sortedJobs.length > 0 && (
             <select
-              value={selectedJobId}
+              value={selectedJobId || jobId || ''}
               onChange={(e) => setSelectedJobId(e.target.value)}
               className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
               aria-label="Select job"
             >
-              {completedJobs.map((j) => (
-                <option key={j.id} value={j.id}>{j.dataset_name} — {new Date(j.completed_at).toLocaleString()}</option>
-              ))}
+              {sortedJobs.map((j) => {
+                const cnt = corrCountMap[j.id] || 0
+                const label = cnt > 0 ? `✓ ${j.dataset_name} (${cnt})` : j.dataset_name
+                return (
+                  <option key={j.id} value={j.id}>{label}</option>
+                )
+              })}
             </select>
           )}
           {/* Download button — always visible when a job is selected */}
@@ -104,7 +137,7 @@ export default function Corrections() {
         </div>
       )}
 
-      {/* Download info banner — always shown when job is selected */}
+      {/* Download info banner */}
       {jobId && downloadState !== 'error' && (
         <div className="flex items-start gap-3 p-3.5 bg-blue-50 border border-blue-200 rounded-lg text-sm">
           <Download className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
@@ -132,8 +165,8 @@ export default function Corrections() {
       ) : safeCorrections.length === 0 ? (
         <EmptyState
           icon={CheckSquare}
-          title="No corrections yet"
-          description="Once you review and correct label issues, they will appear here with a full audit trail."
+          title="No corrections for this job"
+          description="Select a job marked with ✓ from the dropdown to see applied corrections."
         />
       ) : (
         <>

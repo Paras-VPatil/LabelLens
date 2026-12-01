@@ -502,6 +502,23 @@ class StorageManager:
         notes_val = correction.get("notes") if correction.get("notes") is not None else correction.get("reason")
         with self._lock:
             with db_session(self._db_path) as conn:
+                # Accept both old names (action/reviewer/timestamp) and
+                # new frontend-facing names (status/reviewer_id/corrected_at)
+                action_val = (
+                    correction.get("action")
+                    or correction.get("status")
+                    or "relabel"
+                )
+                reviewer_val = (
+                    correction.get("reviewer")
+                    or correction.get("reviewer_id")
+                    or "human_reviewer"
+                )
+                timestamp_val = (
+                    correction.get("timestamp")
+                    or correction.get("corrected_at")
+                    or ""
+                )
                 conn.execute("""
                     INSERT INTO corrections (
                         job_id, record_id, original_label, corrected_label,

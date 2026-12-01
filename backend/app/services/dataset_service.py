@@ -259,6 +259,8 @@ class DatasetService:
 
     def validate_dataset(self, dataset_id: str) -> Dict[str, Any]:
         """Audit dataset quality, row counts, and check for fatal errors."""
+        import datetime
+
         dataset = storage.get_dataset(dataset_id)
         if not dataset:
             raise ValueError(f"Dataset '{dataset_id}' not found.")
@@ -280,6 +282,9 @@ class DatasetService:
             warnings.append(f"Found {meta['n_duplicates']} duplicate rows.")
 
         from datetime import datetime, timezone
+        raw_dist = meta.get("target_distribution") or meta.get("class_distribution") or {}
+        target_distribution = {str(k): int(v) for k, v in raw_dist.items()}
+
         return {
             "dataset_id": dataset_id,
             "is_valid": len(issues) == 0,
@@ -287,7 +292,7 @@ class DatasetService:
             "num_features": meta["n_features"],
             "task_type": meta["task_type"],
             "num_classes": meta["num_classes"],
-            "target_distribution": {str(k): int(v) for k, v in meta.get("target_distribution", {}).items()},
+            "target_distribution": target_distribution,
             "missing_cells": int(meta.get("total_missing_cells", 0)),
             "issues": issues,
             "warnings": warnings,
