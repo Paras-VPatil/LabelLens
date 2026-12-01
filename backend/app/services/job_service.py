@@ -349,11 +349,12 @@ class JobService:
                         f"High model uncertainty (confidence {conf:.2f}); predicted '{pred_label}' over observed '{act}'."
                     )
                 elif dominant_sig == "Neighborhood Disagreement":
-                    expl = (
-                        f"Neighborhood disagreement: nearest neighbors diverge from observed value {act}."
-                        if is_regression else
-                        f"Feature neighborhood disagreement: local feature neighbors predominantly belong to class '{pred_label}'."
-                    )
+                    if is_regression:
+                        expl = f"Neighborhood disagreement: nearest neighbors diverge from observed value {act}."
+                    elif pred_label != act:
+                        expl = f"Feature neighborhood disagreement: local feature neighbors predominantly belong to class '{pred_label}'."
+                    else:
+                        expl = f"Feature neighborhood disagreement: local feature neighbors frequently carry a different label than '{act}'."
                 elif dominant_sig == "Ensemble Disagreement":
                     expl = f"Model ensemble disagreement: baseline models disagree on prediction."
                 elif dominant_sig == "Feature Outlier":
