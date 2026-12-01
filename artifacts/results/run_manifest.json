@@ -1,6 +1,6 @@
 {
-  "generated_at_utc": "2026-12-01T17:13:30.338980+00:00",
-  "git_commit": "26d929e1b6fc627d1f5754791772d2699c18a58c",
+  "generated_at_utc": "2026-12-01T19:09:43.950917+00:00",
+  "git_commit": "3ba42985169189a46e77dea64614e7b58fb5c56d",
   "python_version": "3.13.6 (tags/v3.13.6:4e66535, Aug  6 2025, 14:36:00) [MSC v.1944 64 bit (AMD64)]",
   "os": "Windows-11-10.0.26300-SP0",
   "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
@@ -17,7 +17,7 @@
     "pydantic": "2.13.4",
     "matplotlib": "3.11.1"
   },
-  "quick_mode": true,
+  "quick_mode": false,
   "configs_used": [
     "configs/default_config.yaml",
     "configs/signals_config.yaml",
@@ -30,7 +30,25 @@
       "subsample_rows": null,
       "seeds": [
         0,
-        1
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
       ]
     },
     {
@@ -39,7 +57,86 @@
       "subsample_rows": null,
       "seeds": [
         0,
-        1
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    },
+    {
+      "key": "iris",
+      "display_name": "Iris",
+      "subsample_rows": null,
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ]
+    },
+    {
+      "key": "adult",
+      "display_name": "Adult (1500 sub)",
+      "subsample_rows": 1500,
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    },
+    {
+      "key": "digits",
+      "display_name": "Digits",
+      "subsample_rows": null,
+      "seeds": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
       ]
     }
   ],
@@ -69,5 +166,5 @@
       "signal_d": 0.15
     }
   },
-  "total_runtime_seconds": 105.59
+  "total_runtime_seconds": 1941.52
 }
