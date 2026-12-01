@@ -337,7 +337,7 @@ def generate_corrupted_dataset(
         return create_corrupted_benchmark(X, y, metadata, noise_rate, seed)
     if ntype in ("class_conditional", "asymmetric"):
         return inject_class_conditional_noise(X, y, metadata, noise_rate, seed)
-    if ntype in ("instance_dependent", "boundary", "instance"):
+    if ntype in ("instance_dependent", "boundary", "boundary_targeted", "instance"):
         return inject_instance_dependent_noise(X, y, metadata, noise_rate, seed)
     raise ValueError(f"Unsupported noise_type '{noise_type}'. Choose 'uniform', 'class_conditional', or 'instance_dependent'.")
 

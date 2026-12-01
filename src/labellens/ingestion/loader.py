@@ -12,7 +12,7 @@ from labellens.data.adapters.registry import registry
 class DataLoader:
     """Robust tabular data ingestion engine."""
 
-    BENCHMARK_DATASETS = ["breast_cancer", "wine", "adult"]
+    BENCHMARK_DATASETS = ["breast_cancer", "wine", "adult", "digits", "iris"]
 
     def __init__(self, target_column: Optional[str] = None):
         self.target_column = target_column
@@ -86,6 +86,18 @@ class DataLoader:
                 na_values=["?", " ?"],
                 engine="python",
             )
+        elif name_clean == "digits":
+            from sklearn.datasets import load_digits
+            digits = load_digits()
+            df = pd.DataFrame(digits.data, columns=[f"pixel_{i}" for i in range(digits.data.shape[1])])
+            df["target"] = digits.target
+            return df
+        elif name_clean == "iris":
+            from sklearn.datasets import load_iris
+            iris = load_iris()
+            df = pd.DataFrame(iris.data, columns=iris.feature_names)
+            df["target"] = iris.target
+            return df
         else:
             raise ValueError(f"Unknown benchmark dataset: '{name}'. Supported: {self.BENCHMARK_DATASETS}")
 
