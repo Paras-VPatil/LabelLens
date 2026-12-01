@@ -44,6 +44,11 @@ data/versions/*
 !data/versions/.gitkeep
 data/uploads/*
 !data/uploads/.gitkeep
+data/corrected/*
+!data/corrected/.gitkeep
+data/scoring/*
+!data/scoring/.gitkeep
+data/benchmark_datasets/
 backend_storage/
 artifacts/models/*
 !artifacts/models/.gitkeep
@@ -51,6 +56,7 @@ artifacts/reports/*
 !artifacts/reports/.gitkeep
 artifacts/plots/*
 !artifacts/plots/.gitkeep
+artifacts/figures/*.png
 artifacts/logs/*
 !artifacts/logs/.gitkeep
 

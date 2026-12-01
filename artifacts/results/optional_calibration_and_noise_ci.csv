@@ -1,0 +1,5 @@
+dataset,calibrate_oof,n_seeds,recall_at_10pct_mean,recall_at_10pct_ci95,precision_at_10pct_mean,f1_macro_mean,f1_macro_ci95,cl_est_noise_rate_seed42,cl_est_noise_ci95,true_noise_rate_seed42
+Breast Cancer,False,2,0.8,0.6353,0.8,0.9488,0.0024,,,
+Breast Cancer,True,2,0.725,1.5883,0.725,0.9422,0.0872,0.0879,"[0.0673, 0.1140]",0.1002
+Wine,False,2,0.7917,0.5294,0.7917,0.9828,0.0009,,,
+Wine,True,2,0.625,1.5883,0.625,0.9741,0.1119,0.0618,"[0.0349, 0.1073]",0.1011
