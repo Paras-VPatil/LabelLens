@@ -203,7 +203,7 @@ function ResultsContent({ results }) {
       </Card>
 
       {/* Signal definitions */}
-      {signal_definitions && (
+      {signal_definitions && signal_definitions.length > 0 && (
         <Card>
           <CardHeader title="Quality Signals Used" subtitle="Signals that contributed to this analysis" />
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

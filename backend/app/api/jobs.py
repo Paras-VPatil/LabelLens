@@ -11,7 +11,7 @@ Conforms to TASK 1 Contract:
 """
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Annotated, Optional, List, Dict, Any
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Body, HTTPException, Query, status, Response
@@ -147,7 +147,11 @@ def retry_job(job_id: str):
     summary="Get Job Results",
     description="Retrieve packaged ML analysis results, including ranked candidates, health score, and signal scores.",
 )
-def get_job_results(job_id: str):
+def get_job_results(
+    job_id: str,
+    summary_only: Annotated[bool, Query(description="Return lightweight summary & chart distributions without full queue/matrices.")] = False,
+    queue_limit: Annotated[Optional[int], Query(ge=0, description="Optional cap on returned ranked_queue items.")] = None,
+):
     """Retrieve packaged job results."""
     job = job_service.get_job(job_id)
     if not job:
@@ -168,176 +172,307 @@ def get_job_results(job_id: str):
             detail=f"Results pointer missing for job '{job_id}'.",
         )
 
-    results = storage.get_results(job.result_id)
+    results = storage.get_results_summary(job.result_id) if summary_only else storage.get_results(job.result_id)
     if not results:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Result data for job '{job_id}' not found.",
         )
 
-    # Dynamically synchronize summary & priority distribution with canonical queue records
-    records = _build_queue_records(job_id, results)
-    total_recs = len(records)
-    high_count = sum(1 for r in records if r.get("priority") == "high")
-    med_count = sum(1 for r in records if r.get("priority") == "medium")
-    low_count = sum(1 for r in records if r.get("priority") == "low")
+    corrections = storage.get_corrections(job_id)
+    applied_count = sum(1 for c in corrections if c.get("status") in ("applied", "relabel") or c.get("action") in ("applied", "relabel"))
+
+    existing_summary = dict(results.get("summary") or {})
+    default_signal_defs = results.get("signal_definitions") or [
+        {"id": "signal_a", "name": "Model Uncertainty (Signal A)", "weight": 0.25, "description": "Out-of-fold entropy, margin confidence, and predicted-vs-observed probability discrepancy."},
+        {"id": "signal_b", "name": "Neighborhood Disagreement (Signal B)", "weight": 0.25, "description": "k-NN feature-space label disagreement with local neighbors."},
+        {"id": "signal_c", "name": "Ensemble Disagreement (Signal C)", "weight": 0.25, "description": "Variance across out-of-fold predictions of diverse baseline models."},
+        {"id": "signal_d", "name": "Feature Outlierness (Signal D)", "weight": 0.25, "description": "Isolation Forest and Local Outlier Factor anomaly scoring in feature space."},
+    ]
+
+    if summary_only:
+        total_recs = int(existing_summary.get("total_records") or results.get("total_candidates") or 0)
+        high_count = int(existing_summary.get("high_priority", 0))
+        med_count = int(existing_summary.get("medium_priority", 0))
+        low_count = int(existing_summary.get("low_priority", max(0, total_recs - high_count - med_count)))
+        suspicious_count = int(existing_summary.get("suspicious_labels", high_count + med_count))
+        health_score = existing_summary.get(
+            "health_score",
+            round(max(0.0, 1.0 - (suspicious_count / max(1, total_recs))), 3),
+        )
+        pending_count = max(0, suspicious_count - applied_count)
+
+        return {
+            **results,
+            "summary": {
+                **existing_summary,
+                "total_records": total_recs,
+                "suspicious_labels": suspicious_count,
+                "high_priority": high_count,
+                "medium_priority": med_count,
+                "low_priority": low_count,
+                "health_score": health_score,
+                "review_pending": pending_count,
+                "corrections_applied": applied_count,
+            },
+            "priority_distribution": results.get("priority_distribution") or [
+                {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+                {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+                {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
+            ],
+            "signal_definitions": default_signal_defs,
+            "total_candidates": results.get("total_candidates", total_recs),
+            "summary_only": True,
+        }
+
+    # Full payload mode: build queue records (or capped subset if queue_limit provided)
+    records = _build_queue_records(job_id, results, limit=queue_limit)
+    total_recs = int(results.get("total_candidates") or len(results.get("ranked_queue", [])) or len(records))
+    if queue_limit is None:
+        high_count = sum(1 for r in records if r.get("priority") == "high")
+        med_count = sum(1 for r in records if r.get("priority") == "medium")
+        low_count = sum(1 for r in records if r.get("priority") == "low")
+    else:
+        high_count = int(existing_summary.get("high_priority", 0))
+        med_count = int(existing_summary.get("medium_priority", 0))
+        low_count = int(existing_summary.get("low_priority", max(0, total_recs - high_count - med_count)))
     suspicious_count = high_count + med_count
-    existing_summary = results.get("summary") or {}
     health_score = existing_summary.get(
         "health_score",
         round(max(0.0, 1.0 - (suspicious_count / max(1, total_recs))), 3),
     )
-
-    corrections = storage.get_corrections(job_id)
-    applied_count = sum(1 for c in corrections if c.get("status") == "applied")
     pending_count = max(0, suspicious_count - applied_count)
 
-    results["summary"] = {
-        **existing_summary,
-        "total_records": total_recs,
-        "suspicious_labels": suspicious_count,
-        "high_priority": high_count,
-        "medium_priority": med_count,
-        "low_priority": low_count,
-        "health_score": health_score,
-        "review_pending": pending_count,
-        "corrections_applied": applied_count,
+    return {
+        **results,
+        "summary": {
+            **existing_summary,
+            "total_records": total_recs,
+            "suspicious_labels": suspicious_count,
+            "high_priority": high_count,
+            "medium_priority": med_count,
+            "low_priority": low_count,
+            "health_score": health_score,
+            "review_pending": pending_count,
+            "corrections_applied": applied_count,
+        },
+        "priority_distribution": [
+            {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
+            {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
+            {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
+        ],
+        "signal_definitions": default_signal_defs,
+        "ranked_queue": records,
+        "total_candidates": total_recs,
     }
-    results["priority_distribution"] = [
-        {"label": "High", "count": high_count, "pct": round(high_count / max(1, total_recs) * 100, 1)},
-        {"label": "Medium", "count": med_count, "pct": round(med_count / max(1, total_recs) * 100, 1)},
-        {"label": "Low", "count": low_count, "pct": round(low_count / max(1, total_recs) * 100, 1)},
+
+
+def _resolve_raw_record_meta(r: dict, classes_list: list, oof_probs: Any = None) -> tuple:
+    """Fast scalar extraction for filtering/counting without constructing full record dicts."""
+    s_idx = int(r.get("sample_index", 0))
+    rec_id = f"rec-{s_idx}"
+    p_score = float(r.get("priority_score", 0.0))
+    e_score = float(r.get("error_score", 0.0))
+
+    obs_raw = str(r.get("observed_label", ""))
+    actual_label = r.get("actual_label")
+    if actual_label is None or actual_label == "":
+        if obs_raw.isdigit() and classes_list and int(obs_raw) < len(classes_list):
+            actual_label = str(classes_list[int(obs_raw)])
+        else:
+            actual_label = obs_raw
+    else:
+        actual_label = str(actual_label)
+
+    pred_label = r.get("predicted_label")
+    if pred_label is None or pred_label == "":
+        if oof_probs is not None and s_idx < len(oof_probs):
+            row_p = oof_probs[s_idx]
+            pred_idx = int(max(range(len(row_p)), key=lambda i: row_p[i])) if len(row_p) > 0 else 0
+            pred_label = str(classes_list[pred_idx]) if pred_idx < len(classes_list) else str(pred_idx)
+        elif r.get("suggested_label"):
+            pred_label = str(r.get("suggested_label"))
+        else:
+            pred_label = actual_label
+    else:
+        pred_label = str(pred_label)
+
+    is_mismatch = bool(actual_label and pred_label and actual_label != pred_label)
+    if p_score >= 0.65 or (e_score >= 0.65 and is_mismatch):
+        priority_level = "high"
+    elif p_score >= 0.35 or e_score >= 0.40:
+        priority_level = "medium"
+    else:
+        priority_level = "low"
+
+    return s_idx, rec_id, actual_label, pred_label, p_score, e_score, priority_level
+
+
+def _format_queue_record(
+    r: dict,
+    status_val: str,
+    classes_list: list,
+    oof_probs: Any = None,
+    df_raw: Optional[pd.DataFrame] = None,
+    target_col: Optional[str] = None,
+    include_row_data: bool = True,
+) -> dict:
+    """Format a single raw queue entry into the API/UI record schema."""
+    s_idx, rec_id, actual_label, pred_label, p_score, e_score, priority_level = _resolve_raw_record_meta(
+        r, classes_list, oof_probs
+    )
+    sig_a = float(r.get("signal_a", 0.0))
+    sig_b = float(r.get("signal_b", 0.0))
+    sig_c = float(r.get("signal_c", 0.0))
+    sig_d = float(r.get("signal_d", 0.0))
+    sig_e = float(r.get("signal_e", 0.0))
+
+    row_data = r.get("row_data") or {}
+    if include_row_data and df_raw is not None and 0 <= s_idx < len(df_raw):
+        if (not actual_label or actual_label == "Unknown") and target_col and target_col in df_raw.columns:
+            actual_label = str(df_raw.iat[s_idx, df_raw.columns.get_loc(target_col)])
+        if not row_data:
+            row_series = df_raw.iloc[s_idx]
+            row_data = {
+                str(k): (
+                    None
+                    if pd.isna(v)
+                    else (
+                        int(v)
+                        if isinstance(v, (np.integer, int))
+                        else (round(float(v), 4) if isinstance(v, (np.floating, float)) else str(v))
+                    )
+                )
+                for k, v in row_series.items()
+                if k != target_col
+            }
+
+    confidence_val = r.get("confidence")
+    if confidence_val is None:
+        if oof_probs is not None and s_idx < len(oof_probs) and len(oof_probs[s_idx]) > 0:
+            confidence_val = round(float(max(oof_probs[s_idx])), 4)
+    else:
+        confidence_val = float(confidence_val)
+
+    class_probs = r.get("class_probabilities") or {}
+    if not class_probs and oof_probs is not None and s_idx < len(oof_probs) and classes_list:
+        row_p = oof_probs[s_idx]
+        class_probs = {
+            str(c_name): round(float(row_p[c_i]), 4)
+            for c_i, c_name in enumerate(classes_list)
+            if c_i < len(row_p)
+        }
+
+    signal_list = [
+        {"id": "signal_a", "name": "Model Uncertainty", "value": round(sig_a, 4), "flagged": sig_a > 0.5},
+        {"id": "signal_b", "name": "Neighborhood Disagreement", "value": round(sig_b, 4), "flagged": sig_b > 0.5},
+        {"id": "signal_c", "name": "Ensemble Disagreement", "value": round(sig_c, 4), "flagged": sig_c > 0.5},
+        {"id": "signal_d", "name": "Feature Outlierness", "value": round(sig_d, 4), "flagged": sig_d > 0.5},
     ]
-    results["ranked_queue"] = records
-    results["total_candidates"] = total_recs
+    if sig_e > 0.0:
+        signal_list.append(
+            {"id": "signal_e", "name": "Conflicting Duplicates", "value": round(sig_e, 4), "flagged": sig_e > 0.5}
+        )
 
-    return results
+    return {
+        "id": rec_id,
+        "row_number": s_idx + 1,
+        "sample_index": s_idx,
+        "observed_label": actual_label,
+        "actual_label": actual_label,
+        "current_label": actual_label,
+        "predicted_label": pred_label,
+        "suggested_label": pred_label,
+        "confidence": confidence_val,
+        "priority": priority_level,
+        "priority_level": priority_level,
+        "status": status_val,
+        "priority_score": round(p_score, 4),
+        "error_score": round(e_score, 4),
+        "signals": signal_list,
+        "signal_scores": {
+            "uncertainty": round(sig_a, 4),
+            "neighborhood": round(sig_b, 4),
+            "disagreement": round(sig_c, 4),
+            "outlierness": round(sig_d, 4),
+            "conflicting_duplicates": round(sig_e, 4),
+        },
+        "top_signal": r.get("top_signal", "Model Uncertainty"),
+        "explanation": r.get("explanation", "Suspicious label flagged by detection signals."),
+        "features": row_data,
+        "row_data": row_data,
+        "class_probabilities": class_probs,
+    }
 
 
-def _build_queue_records(job_id: str, results: dict) -> list:
-    raw_queue = results.get("ranked_queue", [])
-    corrections = {c.get("record_id"): c for c in storage.get_corrections(job_id)}
-
-    # Optional dataset lookup for rich raw features and true labels
-    df_raw = None
-    target_col = None
+def _load_lazy_df_context(job_id: str, results: dict) -> tuple[Optional[pd.DataFrame], Optional[str], list]:
+    """Load cached DataFrame and target column only when missing row_data needs hydration."""
     classes_list = results.get("classes", [])
     job = job_service.get_job(job_id)
     if job and job.dataset_id:
         ds = dataset_service.get_dataset(job.dataset_id)
         if ds:
-            target_col = ds.target_column
             if not classes_list:
                 classes_list = ds.classes or []
             try:
-                df_raw = dataset_service.load_dataframe(ds)
+                return dataset_service.get_dataframe_cached(ds), ds.target_column, classes_list
             except Exception:
-                df_raw = None
+                return None, ds.target_column, classes_list
+    return None, None, classes_list
+
+
+def _build_queue_records(
+    job_id: str,
+    results: dict,
+    limit: Optional[int] = None,
+    raw_items: Optional[list] = None,
+    include_row_data: bool = True,
+) -> list:
+    raw_queue = raw_items if raw_items is not None else results.get("ranked_queue", [])
+    if limit is not None:
+        raw_queue = raw_queue[:limit]
+
+    corrections = {c.get("record_id"): c for c in storage.get_corrections(job_id)}
+    classes_list = results.get("classes", [])
+    oof_probs = results.get("oof_probs")
+
+    # Lazy DataFrame lookup: ONLY load if at least one item in slice actually needs row_data
+    needs_df = include_row_data and any(not r.get("row_data") for r in raw_queue)
+    df_raw = None
+    target_col = None
+    if needs_df:
+        df_raw, target_col, classes_list = _load_lazy_df_context(job_id, results)
 
     records = []
     for r in raw_queue:
-        s_idx = int(r.get("sample_index", 0))
-        rec_id = f"rec-{s_idx}"
+        rec_id = f"rec-{int(r.get('sample_index', 0))}"
         corr = corrections.get(rec_id)
-        status_val = corr.get("status", "pending") if corr else "pending"
-
-        p_score = float(r.get("priority_score", 0.0))
-        e_score = float(r.get("error_score", 0.0))
-        sig_a = float(r.get("signal_a", 0.0))
-        sig_b = float(r.get("signal_b", 0.0))
-        sig_c = float(r.get("signal_c", 0.0))
-        sig_d = float(r.get("signal_d", 0.0))
-
-        # 1. Row features & raw actual label from dataset DataFrame if available
-        row_data = r.get("row_data") or {}
-        actual_label = r.get("actual_label")
-        if df_raw is not None and 0 <= s_idx < len(df_raw):
-            row_series = df_raw.iloc[s_idx]
-            if not actual_label and target_col and target_col in row_series:
-                actual_label = str(row_series[target_col])
-            if not row_data:
-                row_data = {
-                    str(k): (None if pd.isna(v) else (int(v) if isinstance(v, (np.integer, int)) else (round(float(v), 4) if isinstance(v, (np.floating, float)) else str(v))))
-                    for k, v in row_series.items() if k != target_col
-                }
-
-        obs_raw = str(r.get("observed_label", ""))
-        if not actual_label:
-            if obs_raw.isdigit() and classes_list and int(obs_raw) < len(classes_list):
-                actual_label = str(classes_list[int(obs_raw)])
-            else:
-                actual_label = obs_raw
-
-        # 2. Predicted label & confidence
-        pred_label = r.get("predicted_label")
-        if not pred_label or pred_label == obs_raw or (pred_label.isdigit() and classes_list):
-            oof_probs = results.get("oof_probs")
-            if oof_probs and s_idx < len(oof_probs):
-                pred_idx = int(np.argmax(oof_probs[s_idx]))
-                if pred_idx < len(classes_list):
-                    pred_label = str(classes_list[pred_idx])
-            elif r.get("suggested_label") and str(r.get("suggested_label")) != obs_raw:
-                pred_label = str(r.get("suggested_label"))
-            elif classes_list:
-                other_classes = [str(c) for c in classes_list if str(c) != actual_label]
-                pred_label = other_classes[0] if other_classes else actual_label
-            else:
-                pred_label = actual_label
-
-        confidence_val = r.get("confidence")
-        if confidence_val is None:
-            oof_probs = results.get("oof_probs")
-            if oof_probs and s_idx < len(oof_probs):
-                confidence_val = round(float(np.max(oof_probs[s_idx])), 4)
-        else:
-            confidence_val = float(confidence_val)
-        class_probs = r.get("class_probabilities") or {}
-
-        # 3. Calibrated Priority Tiers: Defined based on composite priority score & error probability
-        is_mismatch = bool(actual_label and pred_label and actual_label != pred_label)
-        if p_score >= 0.65 or (e_score >= 0.65 and is_mismatch):
-            priority_level = "high"
-        elif p_score >= 0.35 or e_score >= 0.40:
-            priority_level = "medium"
-        else:
-            priority_level = "low"
-
-        records.append({
-            "id": rec_id,
-            "row_number": s_idx + 1,        # 1-based CSV row number (header = row 0)
-            "sample_index": s_idx,
-            "observed_label": actual_label,
-            "predicted_label": pred_label,
-            "suggested_label": pred_label,
-            "confidence": confidence_val,
-            "priority": priority_level,
-            "status": status_val,
-            "priority_score": round(p_score, 4),
-            "error_score": round(e_score, 4),
-            "signals": {
-                "uncertainty": round(sig_a, 4),
-                "neighborhood": round(sig_b, 4),
-                "disagreement": round(sig_c, 4),
-                "outlierness": round(sig_d, 4),
-            },
-            "top_signal": r.get("top_signal", "Model Uncertainty"),
-            "explanation": r.get("explanation", "Suspicious label flagged by detection signals."),
-            "features": row_data,
-            "class_probabilities": class_probs,
-        })
+        status_val = (corr.get("status") or corr.get("action") or "pending") if corr else "pending"
+        records.append(
+            _format_queue_record(
+                r=r,
+                status_val=status_val,
+                classes_list=classes_list,
+                oof_probs=oof_probs,
+                df_raw=df_raw,
+                target_col=target_col,
+                include_row_data=include_row_data,
+            )
+        )
     return records
 
 
 @router.get("/{job_id}/queue", summary="Get Review Queue")
+@router.get("/{job_id}/review-queue", summary="Get Review Queue")
 def get_review_queue(
     job_id: str,
-    page: int = Query(1, ge=1),
-    pageSize: int = Query(10, ge=1, le=100),
-    priority: Optional[str] = Query(None),
-    status: Optional[str] = Query(None),
-    search: Optional[str] = Query(None),
+    page: Annotated[int, Query(ge=1)] = 1,
+    pageSize: Annotated[int, Query(ge=1, le=100)] = 10,
+    priority: Annotated[Optional[str], Query()] = None,
+    status: Annotated[Optional[str], Query()] = None,
+    search: Annotated[Optional[str], Query()] = None,
 ):
-    """Paginated review queue candidates."""
+    """Paginated review queue candidates (filters before hydrating row dicts for O(pageSize) latency)."""
     job = job_service.get_job(job_id)
     if not job or not job.result_id:
         return {"records": [], "total": 0, "totalPages": 0, "page": page}
@@ -346,33 +481,61 @@ def get_review_queue(
     if not results:
         return {"records": [], "total": 0, "totalPages": 0, "page": page}
 
-    records = _build_queue_records(job_id, results)
+    raw_queue = results.get("ranked_queue", [])
+    corrections = {c.get("record_id"): c for c in storage.get_corrections(job_id)}
+    classes_list = results.get("classes", [])
+    oof_probs = results.get("oof_probs")
 
-    # Filter
-    if priority:
-        records = [r for r in records if r["priority"] == priority.lower()]
-    if status:
-        records = [r for r in records if r["status"] == status.lower()]
-    if search:
-        s_lower = search.lower()
-        records = [
-            r for r in records
-            if s_lower in str(r["id"]).lower()
-            or s_lower in str(r["observed_label"]).lower()
-            or s_lower in str(r["predicted_label"]).lower()
-        ]
+    p_filter = priority.lower() if priority else None
+    s_filter = status.lower() if status else None
+    # Support both UI ("corrected") and backend ("applied") status filters
+    if s_filter == "corrected":
+        s_filter_set = {"applied", "corrected", "relabel"}
+    elif s_filter == "applied":
+        s_filter_set = {"applied", "relabel"}
+    elif s_filter:
+        s_filter_set = {s_filter}
+    else:
+        s_filter_set = None
+    search_lower = search.lower().strip() if search else None
 
-    total = len(records)
-    total_pages = max(1, (total + pageSize - 1) // pageSize)
+    if p_filter is None and s_filter_set is None and search_lower is None:
+        matched_raw = raw_queue
+    else:
+        matched_raw = []
+        for r in raw_queue:
+            s_idx, rec_id, actual_label, pred_label, _, _, prio_lvl = _resolve_raw_record_meta(
+                r, classes_list, oof_probs
+            )
+            if p_filter and prio_lvl != p_filter:
+                continue
+            if s_filter_set:
+                corr = corrections.get(rec_id)
+                st_val = (corr.get("status") or corr.get("action") or "pending").lower() if corr else "pending"
+                if st_val not in s_filter_set:
+                    continue
+            if search_lower:
+                if (
+                    search_lower not in rec_id.lower()
+                    and search_lower not in str(s_idx + 1)
+                    and search_lower not in actual_label.lower()
+                    and search_lower not in pred_label.lower()
+                ):
+                    continue
+            matched_raw.append(r)
+
+    total = len(matched_raw)
+    total_pages = max(1, (total + pageSize - 1) // pageSize) if total > 0 else 1
     start_idx = (page - 1) * pageSize
-    paged = records[start_idx : start_idx + pageSize]
+    raw_slice = matched_raw[start_idx : start_idx + pageSize]
+    paged = _build_queue_records(job_id, results, raw_items=raw_slice, include_row_data=True)
 
     return {"records": paged, "total": total, "totalPages": total_pages, "page": page}
 
 
 @router.get("/{job_id}/records/{record_id}", summary="Get Candidate Record Details")
 def get_record_details(job_id: str, record_id: str):
-    """Get single candidate record for detail inspect view."""
+    """Get single candidate record for detail inspect view in O(1) formatting."""
     job = job_service.get_job(job_id)
     if not job or not job.result_id:
         raise HTTPException(status_code=404, detail="Job or results not found")
@@ -381,11 +544,38 @@ def get_record_details(job_id: str, record_id: str):
     if not results:
         raise HTTPException(status_code=404, detail="Results not found")
 
-    records = _build_queue_records(job_id, results)
-    for r in records:
-        if r["id"] == record_id or str(r["sample_index"]) == record_id:
+    target_idx = int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else (
+        int(record_id) if str(record_id).isdigit() else None
+    )
+    raw_match = None
+    for r in results.get("ranked_queue", []):
+        s_idx = int(r.get("sample_index", 0))
+        if (target_idx is not None and s_idx == target_idx) or f"rec-{s_idx}" == record_id:
+            raw_match = r
+            break
+
+    if raw_match is None:
+        raise HTTPException(status_code=404, detail=f"Record '{record_id}' not found in review queue")
+
+    formatted = _build_queue_records(job_id, results, raw_items=[raw_match], include_row_data=True)
+    return formatted[0]
+
+
+def _find_raw_record(results: Optional[dict], record_id: str) -> Optional[dict]:
+    """Locate a single raw candidate entry by record_id or numeric index in O(N) pointer check."""
+    if not results:
+        return None
+    raw_queue = results.get("ranked_queue", [])
+    target_idx = (
+        int(record_id[4:])
+        if record_id.startswith("rec-") and record_id[4:].isdigit()
+        else (int(record_id) if str(record_id).isdigit() else None)
+    )
+    for r in raw_queue:
+        s_idx = int(r.get("sample_index", 0))
+        if (target_idx is not None and s_idx == target_idx) or f"rec-{s_idx}" == record_id:
             return r
-    raise HTTPException(status_code=404, detail=f"Record '{record_id}' not found in review queue")
+    return None
 
 
 @router.post(
@@ -402,19 +592,25 @@ def apply_correction(
     p = payload or CorrectionApplyRequest(new_label="")
     new_label_val = p.new_label or ""
 
-    # 1. Fetch record from queue to obtain real priority_score and observed_label
+    # 1. Fetch single record directly without rebuilding all queue rows
     results = storage.get_results(job_id)
     if not results:
         job = job_service.get_job(job_id)
         if job and job.result_id:
             results = storage.get_results(job.result_id)
 
-    records = _build_queue_records(job_id, results or {})
-    matched_rec = None
-    for r in records:
-        if r["id"] == record_id or str(r.get("sample_index")) == record_id:
-            matched_rec = r
-            break
+    raw_match = _find_raw_record(results, record_id)
+    matched_rec = (
+        _format_queue_record(
+            r=raw_match,
+            status_val="pending",
+            classes_list=(results or {}).get("classes", []),
+            oof_probs=(results or {}).get("oof_probs"),
+            include_row_data=False,
+        )
+        if raw_match is not None
+        else None
+    )
 
     real_priority = float(matched_rec["priority_score"]) if (matched_rec and matched_rec.get("priority_score") is not None) else None
     real_conf = float(matched_rec["confidence"]) if (matched_rec and matched_rec.get("confidence") is not None) else None
@@ -454,20 +650,25 @@ def apply_correction(
         except Exception:
             pass
 
-    # 4. Save correction entity with real priority score (or None if unavailable)
+    # 4. Save correction entity with canonical action/status + UI fields
+    now_iso = datetime.now(timezone.utc).isoformat()
     corr_record = {
         "id": f"cor-{uuid.uuid4().hex[:6]}",
         "record_id": record_id,
         "sample_index": s_idx,
+        "action": "applied",
         "status": "applied",
         "corrected_label": new_label_val,
         "original_label": orig_label_val,
+        "notes": p.reason,
         "reason": p.reason,
-        "reviewer_id": p.reviewer_id,
+        "reviewer": p.reviewer_id or "human",
+        "reviewer_id": p.reviewer_id or "human",
         "priority_score": round(real_priority, 4) if real_priority is not None else None,
         "confidence": round(real_conf, 4) if real_conf is not None else None,
         "version_id": target_version_id,
-        "corrected_at": datetime.now(timezone.utc).isoformat(),
+        "timestamp": now_iso,
+        "corrected_at": now_iso,
     }
     storage.save_correction(job_id, corr_record)
 
@@ -479,27 +680,32 @@ def apply_correction(
     }
 
 
-def _lookup_record_for_audit(job_id: str, record_id: str) -> tuple[int, float, int]:
-    """Resolve real sample_index, confidence, and original_label_idx from queue if available."""
+def _lookup_record_for_audit(job_id: str, record_id: str) -> tuple[int, float, int, str]:
+    """Resolve real sample_index, confidence, original_label_idx, and observed_label in O(1) formatting."""
     job = job_service.get_job(job_id)
     results = storage.get_results(job.result_id) if (job and job.result_id) else None
-    if results:
-        records = _build_queue_records(job_id, results)
+    raw_match = _find_raw_record(results, record_id)
+    if raw_match is not None and results is not None:
         classes_list = results.get("classes", [])
-        for r in records:
-            if r["id"] == record_id or str(r.get("sample_index")) == record_id:
-                obs_lbl = r.get("observed_label", "")
-                obs_idx = int(obs_lbl) if str(obs_lbl).isdigit() else (classes_list.index(obs_lbl) if obs_lbl in classes_list else 0)
-                conf_val = float(r["confidence"]) if r.get("confidence") is not None else 0.0
-                return int(r.get("sample_index", 0)), conf_val, obs_idx
+        r = _format_queue_record(
+            r=raw_match,
+            status_val="pending",
+            classes_list=classes_list,
+            oof_probs=results.get("oof_probs"),
+            include_row_data=False,
+        )
+        obs_lbl = str(r.get("observed_label", ""))
+        obs_idx = int(obs_lbl) if obs_lbl.isdigit() else (classes_list.index(obs_lbl) if obs_lbl in classes_list else 0)
+        conf_val = float(r["confidence"]) if r.get("confidence") is not None else 0.0
+        return int(r.get("sample_index", 0)), conf_val, obs_idx, obs_lbl
     s_idx = int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else 0
-    return s_idx, 0.0, 0
+    return s_idx, 0.0, 0, ""
 
 
 @router.post("/{job_id}/records/{record_id}/skip", summary="Skip Record")
 def skip_record(job_id: str, record_id: str):
     """Skip record."""
-    s_idx, real_conf, orig_idx = _lookup_record_for_audit(job_id, record_id)
+    s_idx, real_conf, orig_idx, obs_lbl = _lookup_record_for_audit(job_id, record_id)
     audit_logger = storage.get_audit_logger(job_id)
     audit_logger.log_action(
         sample_index=s_idx,
@@ -509,12 +715,20 @@ def skip_record(job_id: str, record_id: str):
         reviewer_id="human",
         reason="Skipped record review",
     )
+    now_iso = datetime.now(timezone.utc).isoformat()
     storage.save_correction(job_id, {
         "id": f"cor-{uuid.uuid4().hex[:6]}",
         "record_id": record_id,
         "sample_index": s_idx,
+        "original_label": obs_lbl,
+        "corrected_label": obs_lbl,
+        "action": "skipped",
         "status": "skipped",
-        "corrected_at": datetime.now(timezone.utc).isoformat(),
+        "reviewer": "human",
+        "notes": "Skipped record review",
+        "confidence": real_conf,
+        "timestamp": now_iso,
+        "corrected_at": now_iso,
     })
     return {"success": True, "record_id": record_id, "status": "skipped"}
 
@@ -522,7 +736,7 @@ def skip_record(job_id: str, record_id: str):
 @router.post("/{job_id}/records/{record_id}/keep", summary="Keep Existing Label")
 def keep_record(job_id: str, record_id: str):
     """Mark record label as validated / kept."""
-    s_idx, real_conf, orig_idx = _lookup_record_for_audit(job_id, record_id)
+    s_idx, real_conf, orig_idx, obs_lbl = _lookup_record_for_audit(job_id, record_id)
     audit_logger = storage.get_audit_logger(job_id)
     audit_logger.log_action(
         sample_index=s_idx,
@@ -532,62 +746,92 @@ def keep_record(job_id: str, record_id: str):
         reviewer_id="human",
         reason="Kept observed label (verified)",
     )
+    now_iso = datetime.now(timezone.utc).isoformat()
     storage.save_correction(job_id, {
         "id": f"cor-{uuid.uuid4().hex[:6]}",
         "record_id": record_id,
         "sample_index": s_idx,
+        "original_label": obs_lbl,
+        "corrected_label": obs_lbl,
+        "action": "kept",
         "status": "kept",
-        "corrected_at": datetime.now(timezone.utc).isoformat(),
+        "reviewer": "human",
+        "notes": "Kept observed label (verified)",
+        "confidence": real_conf,
+        "timestamp": now_iso,
+        "corrected_at": now_iso,
     })
     return {"success": True, "record_id": record_id, "status": "kept"}
 
 
 @router.get("/{job_id}/signals", summary="Get Signals Breakdown")
 def get_signals_metadata(job_id: str):
-    """Get signal definitions and distribution summaries."""
+    """Get signal definitions and distribution summaries in O(1) when precomputed."""
     job = job_service.get_job(job_id)
     if not job or not job.result_id:
         return []
+
+    summary_doc = storage.get_results_summary(job.result_id)
+    if summary_doc and summary_doc.get("signal_distribution"):
+        total_recs = int((summary_doc.get("summary") or {}).get("total_records") or summary_doc.get("total_candidates") or 0)
+        dist_map = {item.get("signal"): int(item.get("flagged", 0)) for item in summary_doc["signal_distribution"]}
+        return [
+            {
+                "id": "signal_a",
+                "name": "Model Uncertainty (Signal A)",
+                "description": "Shannon Entropy, Margin Confidence, and Softmax Discrepancy",
+                "flagged_count": dist_map.get("Model Uncertainty", 0),
+                "total_count": total_recs,
+            },
+            {
+                "id": "signal_b",
+                "name": "Neighborhood Disagreement (Signal B)",
+                "description": "k-NN feature-space label mismatch",
+                "flagged_count": dist_map.get("Neighborhood Disagreement", 0),
+                "total_count": total_recs,
+            },
+            {
+                "id": "signal_c",
+                "name": "Ensemble Disagreement (Signal C)",
+                "description": "Cross-model consensus variance across LR, RF, XGBoost",
+                "flagged_count": dist_map.get("Ensemble Disagreement", 0),
+                "total_count": total_recs,
+            },
+            {
+                "id": "signal_d",
+                "name": "Geometric Outlierness (Signal D)",
+                "description": "Isolation Forest and Local Outlier Factor anomaly scoring",
+                "flagged_count": dist_map.get("Feature Outlierness", 0),
+                "total_count": total_recs,
+            },
+            {
+                "id": "signal_e",
+                "name": "Conflicting Duplicates (Signal E)",
+                "description": "Exact and near-duplicate feature instances carrying contradictory labels",
+                "flagged_count": dist_map.get("Conflicting Duplicates", 0),
+                "total_count": total_recs,
+            },
+        ]
+
     results = storage.get_results(job.result_id)
     if not results or "signals" not in results:
         return []
     signals_data = results["signals"]
     return [
         {
-            "id": "signal_a",
-            "name": "Model Uncertainty (Signal A)",
-            "description": "Shannon Entropy, Margin Confidence, and Softmax Discrepancy",
-            "flagged_count": sum(1 for v in signals_data.get("signal_a", []) if v > 0.5),
-            "total_count": len(signals_data.get("signal_a", [])),
-        },
-        {
-            "id": "signal_b",
-            "name": "Neighborhood Disagreement (Signal B)",
-            "description": "k-NN feature-space label mismatch",
-            "flagged_count": sum(1 for v in signals_data.get("signal_b", []) if v > 0.5),
-            "total_count": len(signals_data.get("signal_b", [])),
-        },
-        {
-            "id": "signal_c",
-            "name": "Ensemble Disagreement (Signal C)",
-            "description": "Cross-model consensus variance across LR, RF, XGBoost",
-            "flagged_count": sum(1 for v in signals_data.get("signal_c", []) if v > 0.5),
-            "total_count": len(signals_data.get("signal_c", [])),
-        },
-        {
-            "id": "signal_d",
-            "name": "Geometric Outlierness (Signal D)",
-            "description": "Isolation Forest and Local Outlier Factor anomaly scoring",
-            "flagged_count": sum(1 for v in signals_data.get("signal_d", []) if v > 0.5),
-            "total_count": len(signals_data.get("signal_d", [])),
-        },
-        {
-            "id": "signal_e",
-            "name": "Conflicting Duplicates (Signal E)",
-            "description": "Exact and near-duplicate feature instances carrying contradictory labels",
-            "flagged_count": sum(1 for v in signals_data.get("signal_e", []) if v > 0.5),
-            "total_count": len(signals_data.get("signal_e", [])),
-        },
+            "id": sig_id,
+            "name": sig_name,
+            "description": sig_desc,
+            "flagged_count": int(np.sum(np.asarray(signals_data.get(sig_id, []), dtype=float) > 0.5)),
+            "total_count": len(signals_data.get(sig_id, [])),
+        }
+        for sig_id, sig_name, sig_desc in [
+            ("signal_a", "Model Uncertainty (Signal A)", "Shannon Entropy, Margin Confidence, and Softmax Discrepancy"),
+            ("signal_b", "Neighborhood Disagreement (Signal B)", "k-NN feature-space label mismatch"),
+            ("signal_c", "Ensemble Disagreement (Signal C)", "Cross-model consensus variance across LR, RF, XGBoost"),
+            ("signal_d", "Geometric Outlierness (Signal D)", "Isolation Forest and Local Outlier Factor anomaly scoring"),
+            ("signal_e", "Conflicting Duplicates (Signal E)", "Exact and near-duplicate feature instances carrying contradictory labels"),
+        ]
     ]
 
 
@@ -605,7 +849,7 @@ def get_job_benchmark(job_id: str):
     if not job or not job.result_id:
         raise HTTPException(status_code=404, detail=f"Job '{job_id}' results not found")
 
-    results = storage.get_results(job.result_id) or {}
+    results = storage.get_results_summary(job.result_id) or {}
     base_eval = results.get("baseline_metrics", {})
     base_f1 = float(base_eval.get("mean_f1_macro", base_eval.get("f1_macro", 0.0)))
     base_acc = float(base_eval.get("mean_accuracy", base_eval.get("accuracy", 0.0)))
@@ -686,11 +930,17 @@ def get_job_benchmark(job_id: str):
 
         applied_pairs.sort(key=lambda item: -item[2])
 
-        # Run real DownstreamRetrainer cross-validation with LogisticRegression for fast empirical results
+        # Run real DownstreamRetrainer cross-validation (cache baseline & omit intermediate AUC for speed)
         try:
-            retrainer = DownstreamRetrainer(random_state=42, n_folds=3, model_names=["logistic_regression"], n_jobs=1)
-            before_metrics = retrainer.evaluate_single_model("logistic_regression", X_clean, y_before)
-            after_metrics = retrainer.evaluate_single_model("logistic_regression", X_clean, y_fixed)
+            n_cv_folds = 2 if len(y_before) > 20000 else 3
+            retrainer = DownstreamRetrainer(random_state=42, n_folds=n_cv_folds, model_names=["logistic_regression"], n_jobs=1)
+
+            before_metrics = storage.get_benchmark_baseline(job_id)
+            if not before_metrics:
+                before_metrics = retrainer.evaluate_single_model("logistic_regression", X_clean, y_before, include_auc=True)
+                storage.set_benchmark_baseline(job_id, before_metrics)
+
+            after_metrics = retrainer.evaluate_single_model("logistic_regression", X_clean, y_fixed, include_auc=True)
 
             b_acc = float(before_metrics.get("accuracy", base_acc))
             b_f1 = float(before_metrics.get("f1_macro", base_f1))
@@ -716,6 +966,7 @@ def get_job_benchmark(job_id: str):
             }
             rng = np.random.default_rng(42)
             corr_lookup = {s_i: n_i for s_i, n_i, _ in applied_pairs}
+            n_rand_draws = 2 if n_total > 20000 else 3
             budget_curves = []
             for k_step in step_counts:
                 if k_step == 0:
@@ -730,10 +981,10 @@ def get_job_benchmark(job_id: str):
                         y_partial = y_before.copy()
                         for s_i, n_i, _ in applied_pairs[:k_step]:
                             y_partial[s_i] = n_i
-                        p_f1 = float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_partial)["f1_macro"])
+                        p_f1 = float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_partial, include_auc=False)["f1_macro"])
 
                     rand_f1s = []
-                    for _ in range(3):
+                    for _ in range(n_rand_draws):
                         rand_idx = rng.choice(n_total, size=min(k_step, n_total), replace=False)
                         y_rand = y_before.copy()
                         for ri in rand_idx:
@@ -742,7 +993,7 @@ def get_job_benchmark(job_id: str):
                         if np.array_equal(y_rand, y_before):
                             rand_f1s.append(b_f1)
                         else:
-                            rand_f1s.append(float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_rand)["f1_macro"]))
+                            rand_f1s.append(float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_rand, include_auc=False)["f1_macro"]))
                     r_f1 = float(np.mean(rand_f1s))
                     eval_cache[k_step] = {"priority_f1": p_f1, "random_f1": r_f1}
 
@@ -781,7 +1032,7 @@ def get_job_benchmark(job_id: str):
                 },
                 "budget_curves": budget_curves,
                 "metrics_recovery": metrics_recovery,
-                "summary": f"Real retraining evaluation across {num_applied} corrected sample{'s' if num_applied != 1 else ''}. F1 Macro changed by {d_f1:+.4f}.",
+                "summary": f"Real retraining evaluation ({n_cv_folds}-fold CV) across {num_applied} corrected sample{'s' if num_applied != 1 else ''}. F1 Macro changed by {d_f1:+.4f}.",
             }
             storage.set_benchmark_cache(job_id, num_applied, benchmark_payload)
             return benchmark_payload
@@ -799,6 +1050,40 @@ def get_job_benchmark(job_id: str):
         "metrics_recovery": [],
         "summary": "Empirical retraining metrics not available for this job.",
     }
+
+
+def _apply_saved_corrections_to_df(df: pd.DataFrame, target_col: str, corrections: list) -> pd.DataFrame:
+    """Apply persisted SQLite 'applied'/'relabel' corrections onto DataFrame rows in O(len(applied))."""
+    if not target_col or target_col not in df.columns:
+        return df
+    n_rows = len(df)
+    col_dtype = df[target_col].dtype
+    for corr in corrections:
+        st_val = corr.get("status") or corr.get("action")
+        if st_val not in ("applied", "relabel"):
+            continue
+        new_label = corr.get("corrected_label")
+        s_idx = corr.get("sample_index")
+        if s_idx is None:
+            rec_id = str(corr.get("record_id", ""))
+            if rec_id.startswith("rec-") and rec_id[4:].isdigit():
+                s_idx = int(rec_id[4:])
+        if s_idx is not None and new_label is not None and 0 <= int(s_idx) < n_rows:
+            val_to_set = new_label
+            if pd.api.types.is_integer_dtype(col_dtype):
+                try:
+                    val_to_set = int(val_to_set)
+                except (ValueError, TypeError):
+                    df[target_col] = df[target_col].astype(object)
+                    col_dtype = df[target_col].dtype
+            elif pd.api.types.is_float_dtype(col_dtype):
+                try:
+                    val_to_set = float(val_to_set)
+                except (ValueError, TypeError):
+                    df[target_col] = df[target_col].astype(object)
+                    col_dtype = df[target_col].dtype
+            df.at[int(s_idx), target_col] = val_to_set
+    return df
 
 
 @router.get(
@@ -822,17 +1107,17 @@ def export_dataset_csv(job_id: str):
             detail=f"Dataset '{job.dataset_id}' not found.",
         )
 
-    vm = storage.get_version_manager(job_id)
-    latest_v = vm.get_latest_version()
-
-    # Load base DataFrame
+    # Load base DataFrame copy
     df = dataset_service.load_dataframe(dataset)
     target_col = dataset.target_column or "target"
 
-    # If corrections exist in VersionManager, apply them to the DataFrame
-    if latest_v and latest_v.version_id != "D_0":
-        y_latest = latest_v.y
-        if len(y_latest) == len(df):
+    # Apply any in-memory VersionManager snapshot if newer than D_0, plus persistent SQLite corrections
+    vm = storage.get_version_manager(job_id)
+    fixed_keys = [k for k in vm.versions.keys() if k.startswith("D_fixed")]
+    if fixed_keys:
+        latest_ver = vm.versions[fixed_keys[-1]]
+        y_latest = latest_ver.get("y") if isinstance(latest_ver, dict) else getattr(latest_ver, "y", None)
+        if y_latest is not None and len(y_latest) == len(df):
             job_arrays = storage.get_job_arrays(job_id)
             le = job_arrays.get("label_encoder") if job_arrays else None
             if le is not None and hasattr(le, "inverse_transform"):
@@ -842,6 +1127,7 @@ def export_dataset_csv(job_id: str):
                     df[target_col] = y_latest
             else:
                 df[target_col] = y_latest
+    _apply_saved_corrections_to_df(df, target_col, storage.get_corrections(job_id))
 
     # Sanitize for formula injection (T1.5)
     from labellens.data.adapters.csv_adapter import sanitize_formula_injection
@@ -879,35 +1165,45 @@ async def correct_all_high(job_id: str, payload: dict = Body(default=None)):
     if not results:
         raise HTTPException(status_code=404, detail="Results not found for this job.")
 
-    all_records = _build_queue_records(job_id, results)
-    pending_targets = [
-        r for r in all_records
-        if r.get("priority_level") == target_priority
-        and r.get("actual_label") != r.get("predicted_label")
-        and r.get("status") == "pending"
-    ]
+    raw_queue = results.get("ranked_queue", [])
+    classes_list = results.get("classes", [])
+    oof_probs = results.get("oof_probs")
+    existing_by_rec = {
+        c.get("record_id"): (c.get("status") or c.get("action") or "pending")
+        for c in storage.get_corrections(job_id)
+    }
 
-    corrected_ids = []
     now_iso = datetime.now(timezone.utc).isoformat()
-    for rec in pending_targets:
-        storage.save_correction(job_id, {
-            "id": f"cor-{uuid.uuid4().hex[:6]}",
-            "record_id": rec["id"],
-            "status": "applied",
-            "corrected_label": rec["predicted_label"],
-            "original_label": rec["actual_label"],
-            "reason": f"Bulk auto-correction: {target_priority}-priority mismatch (predicted label applied)",
-            "reviewer_id": "auto-bulk",
-            "priority_score": rec.get("priority_score"),
-            "corrected_at": now_iso,
-        })
-        corrected_ids.append(rec["id"])
+    batch_to_save = []
+    corrected_ids = []
+    for r in raw_queue:
+        s_idx, rec_id, actual_label, pred_label, p_score, _, prio_lvl = _resolve_raw_record_meta(
+            r, classes_list, oof_probs
+        )
+        if prio_lvl == target_priority and actual_label != pred_label and existing_by_rec.get(rec_id, "pending") == "pending":
+            batch_to_save.append({
+                "id": f"cor-{uuid.uuid4().hex[:6]}",
+                "record_id": rec_id,
+                "sample_index": s_idx,
+                "action": "applied",
+                "status": "applied",
+                "corrected_label": pred_label,
+                "original_label": actual_label,
+                "notes": f"Bulk auto-correction: {target_priority}-priority mismatch (predicted label applied)",
+                "reason": f"Bulk auto-correction: {target_priority}-priority mismatch (predicted label applied)",
+                "reviewer": "auto-bulk",
+                "priority_score": round(p_score, 4),
+                "timestamp": now_iso,
+            })
+            corrected_ids.append(rec_id)
+
+    storage.save_corrections_batch(job_id, batch_to_save)
 
     return {
         "success": True,
         "corrected_count": len(corrected_ids),
         "priority": target_priority,
-        "record_ids": corrected_ids,
+        "record_ids": corrected_ids[:500],
         "message": f"Applied predicted labels as corrections for {len(corrected_ids)} {target_priority}-priority mismatch record(s).",
     }
 
@@ -926,10 +1222,6 @@ async def download_corrected_csv(job_id: str):
     if not job or not job.result_id:
         raise HTTPException(status_code=404, detail="Job not found or has no results.")
 
-    results = storage.get_results(job.result_id)
-    if not results:
-        raise HTTPException(status_code=404, detail="Results not found for this job.")
-
     ds = dataset_service.get_dataset(job.dataset_id) if job.dataset_id else None
     if not ds:
         raise HTTPException(status_code=404, detail="Dataset not found.")
@@ -941,19 +1233,7 @@ async def download_corrected_csv(job_id: str):
 
     target_col = ds.target_column
     corrections = storage.get_corrections(job_id)
-
-    # Build sample_index lookup from queue records
-    all_records = _build_queue_records(job_id, results)
-    record_index_map = {r["id"]: r["sample_index"] for r in all_records}
-
-    applied = [c for c in corrections if c.get("status") == "applied"]
-    for corr in applied:
-        rec_id = corr.get("record_id")
-        new_label = corr.get("corrected_label")
-        s_idx = record_index_map.get(rec_id)
-        if s_idx is not None and new_label is not None and target_col and target_col in df.columns:
-            if 0 <= s_idx < len(df):
-                df.at[s_idx, target_col] = new_label
+    _apply_saved_corrections_to_df(df, target_col, corrections)
 
     csv_buffer = io.StringIO()
     df.to_csv(csv_buffer, index=False)

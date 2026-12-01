@@ -87,6 +87,7 @@ class DownstreamRetrainer:
         y: np.ndarray,
         X_test: Optional[np.ndarray] = None,
         y_test_clean: Optional[np.ndarray] = None,
+        include_auc: bool = True,
     ) -> Dict[str, float]:
         """
         Evaluate a single model on a dataset via holdout test set or Stratified K-Fold CV.
@@ -133,7 +134,7 @@ class DownstreamRetrainer:
             "f1_macro": float(np.mean(cv_results["test_f1_macro"])),
             "balanced_acc": float(np.mean(cv_results["test_balanced_acc"])),
         }
-        if hasattr(model, "predict_proba"):
+        if include_auc and hasattr(model, "predict_proba"):
             try:
                 oof_probs = cross_val_predict(model, X, y, cv=skf, method="predict_proba", n_jobs=self.n_jobs)
                 if oof_probs.shape[1] == 2:

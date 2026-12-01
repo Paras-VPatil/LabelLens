@@ -104,32 +104,34 @@ function BulkCorrectionButton({ jobId, onSuccess, disabled }) {
         </div>
 
         {/* Split button */}
-        <div className="flex items-stretch shrink-0 shadow-sm rounded-lg overflow-hidden border border-white/30" ref={dropdownRef}>
-          {/* Main action */}
-          <button
-            id="bulk-correct-main-btn"
-            onClick={() => handleCorrectAll(selectedPriority)}
-            disabled={disabled || bulkState === 'loading'}
-            className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold transition-colors ${cfg.btnClass} disabled:opacity-60`}
-          >
-            <Zap className="w-4 h-4" />
-            {bulkState === 'loading' ? 'Correcting…' : `Correct All ${cfg.label}`}
-          </button>
+        <div className="relative shrink-0" ref={dropdownRef}>
+          <div className="flex items-stretch shadow-sm rounded-lg overflow-hidden border border-white/30">
+            {/* Main action */}
+            <button
+              id="bulk-correct-main-btn"
+              onClick={() => handleCorrectAll(selectedPriority)}
+              disabled={disabled || bulkState === 'loading'}
+              className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold transition-colors ${cfg.btnClass} disabled:opacity-60`}
+            >
+              <Zap className="w-4 h-4" />
+              {bulkState === 'loading' ? 'Correcting…' : `Correct All ${cfg.label}`}
+            </button>
 
-          {/* Dropdown toggle */}
-          <button
-            id="bulk-correct-dropdown-btn"
-            onClick={() => setOpen((v) => !v)}
-            disabled={disabled || bulkState === 'loading'}
-            aria-label="Choose priority level"
-            className={`flex items-center px-2 py-2 text-sm font-semibold border-l border-white/30 transition-colors ${cfg.btnClass} disabled:opacity-60`}
-          >
-            <ChevronDown className="w-4 h-4" />
-          </button>
+            {/* Dropdown toggle */}
+            <button
+              id="bulk-correct-dropdown-btn"
+              onClick={() => setOpen((v) => !v)}
+              disabled={disabled || bulkState === 'loading'}
+              aria-label="Choose priority level"
+              className={`flex items-center px-2 py-2 text-sm font-semibold border-l border-white/30 transition-colors ${cfg.btnClass} disabled:opacity-60`}
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+          </div>
 
           {/* Dropdown menu */}
           {open && (
-            <div className="absolute z-50 mt-10 right-0 min-w-[230px] bg-white rounded-lg border border-gray-200 shadow-lg overflow-hidden">
+            <div className="absolute z-50 mt-2 right-0 min-w-[230px] bg-white rounded-lg border border-gray-200 shadow-lg overflow-hidden">
               {Object.entries(BULK_PRIORITY_CONFIG).map(([key, config]) => (
                 <button
                   key={key}
@@ -247,7 +249,7 @@ function ReviewTable({ jobId }) {
       accessorKey: 'confidence',
       cell: ({ getValue }) => {
         const val = getValue()
-        const pct = Math.round((val || 0.5) * 100)
+        const pct = Math.round((val ?? 0) * 100)
         return (
           <div className="flex items-center gap-2">
             <div className="w-16 bg-gray-200 rounded-full h-1.5" aria-hidden="true">

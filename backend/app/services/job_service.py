@@ -275,6 +275,7 @@ class JobService:
             class_probs_list = []
             top_signals_list = []
             explanations_list = []
+            embed_inline_row_data = len(ranked_queue) <= 2000
 
             conflict_explanations = getattr(signal_extractor, "latest_conflict_explanations", [])
 
@@ -304,8 +305,8 @@ class JobService:
                 confidences_list.append(round(conf, 4))
                 class_probs_list.append(probs_dict)
 
-                row_dict = {}
-                if hasattr(X_raw, "iloc") and idx < len(X_raw):
+                if embed_inline_row_data and hasattr(X_raw, "iloc") and idx < len(X_raw):
+                    row_dict = {}
                     for col, val in X_raw.iloc[idx].items():
                         if pd.isna(val):
                             row_dict[str(col)] = "null"
@@ -315,7 +316,9 @@ class JobService:
                             row_dict[str(col)] = round(float(val), 4)
                         else:
                             row_dict[str(col)] = str(val)
-                row_data_list.append(row_dict)
+                    row_data_list.append(row_dict)
+                else:
+                    row_data_list.append(None)
 
                 # Generate actionable explanation and identify dominant signal
                 s_a = float(signals_dict["signal_a"][idx]) if idx < len(signals_dict["signal_a"]) else 0.0
@@ -393,9 +396,12 @@ class JobService:
                 ranked_queue["priority_score"],
                 ranked_queue["error_score"],
             ):
-                if act and pred and act != pred:
+                p_val = float(p_sc)
+                e_val = float(e_sc)
+                is_mismatch = bool(act and pred and act != pred)
+                if p_val >= 0.65 or (e_val >= 0.65 and is_mismatch):
                     priority_levels.append("high")
-                elif float(p_sc) >= 0.4 or float(e_sc) >= 0.5:
+                elif p_val >= 0.35 or e_val >= 0.40:
                     priority_levels.append("medium")
                 else:
                     priority_levels.append("low")
@@ -486,6 +492,35 @@ class JobService:
             now_iso = datetime.now(timezone.utc).isoformat()
 
             # Package formatted results
+            # Effective weights used by PriorityRankingEngine
+            eff_weights = getattr(priority_engine, "weights", None) or {}
+            signal_definitions = [
+                {
+                    "id": "signal_a",
+                    "name": "Model Uncertainty (Signal A)",
+                    "weight": float(eff_weights.get("signal_a", 0.25)),
+                    "description": "Out-of-fold entropy, margin confidence, and predicted-vs-observed probability discrepancy.",
+                },
+                {
+                    "id": "signal_b",
+                    "name": "Neighborhood Disagreement (Signal B)",
+                    "weight": float(eff_weights.get("signal_b", 0.25)),
+                    "description": "k-NN feature-space label disagreement with local neighbors.",
+                },
+                {
+                    "id": "signal_c",
+                    "name": "Ensemble Disagreement (Signal C)",
+                    "weight": float(eff_weights.get("signal_c", 0.25)),
+                    "description": "Variance across out-of-fold predictions of diverse baseline models (LR, RF, XGBoost).",
+                },
+                {
+                    "id": "signal_d",
+                    "name": "Feature Outlierness (Signal D)",
+                    "weight": float(eff_weights.get("signal_d", 0.25)),
+                    "description": "Isolation Forest and Local Outlier Factor anomaly scoring in feature space.",
+                },
+            ]
+
             results_payload = {
                 "id": result_id,
                 "result_id": result_id,
@@ -528,6 +563,7 @@ class JobService:
                     {"signal": "Conflicting Duplicates", "flagged": sig_e_flagged, "pct": round(sig_e_flagged / max(1, total_recs) * 100, 1)},
                 ],
                 "confidence_buckets": real_confidence_buckets,
+                "signal_definitions": signal_definitions,
             }
             storage.save_results(result_id, results_payload)
             self._update_step(job, 5, "completed", t0)

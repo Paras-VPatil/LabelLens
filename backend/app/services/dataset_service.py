@@ -5,6 +5,7 @@ Provides secure multi-format dataset ingestion, file-type sniffing, profiling, a
 
 import uuid
 import shutil
+from collections import OrderedDict
 from pathlib import Path
 from typing import Optional, List, Tuple, Dict, Any
 import pandas as pd
@@ -44,6 +45,7 @@ class DatasetService:
     def __init__(self):
         self.loader = DataLoader()
         self.profiler = DataProfiler()
+        self._df_cache: OrderedDict[str, pd.DataFrame] = OrderedDict()
 
     def _validate_file_security(self, file_bytes: bytes, filename: str, ext: str):
         """Validate uploaded file for malicious patterns, magic numbers, and size limits."""
@@ -283,13 +285,28 @@ class DatasetService:
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
 
-    def load_dataframe(self, dataset: DatasetModel) -> pd.DataFrame:
-        """Load tabular DataFrame based on dataset model reference."""
+    def get_dataframe_cached(self, dataset: DatasetModel) -> pd.DataFrame:
+        """Load DataFrame from bounded in-memory cache (do NOT mutate returned frame)."""
+        cache_key = f"{dataset.id}:{dataset.file_path}"
+        if cache_key in self._df_cache:
+            self._df_cache.move_to_end(cache_key)
+            return self._df_cache[cache_key]
+
         if dataset.file_path.startswith("builtin:"):
             builtin_key = dataset.file_path.split(":", 1)[1]
-            return self.loader.load_builtin_dataset(builtin_key)
+            df = self.loader.load_builtin_dataset(builtin_key)
         else:
-            return self.loader.load(dataset.file_path)
+            df = self.loader.load(dataset.file_path)
+
+        self._df_cache[cache_key] = df
+        self._df_cache.move_to_end(cache_key)
+        while len(self._df_cache) > 3:
+            self._df_cache.popitem(last=False)
+        return df
+
+    def load_dataframe(self, dataset: DatasetModel) -> pd.DataFrame:
+        """Load tabular DataFrame copy based on dataset model reference."""
+        return self.get_dataframe_cached(dataset).copy()
 
 
     def profile_target_column(self, dataset: DatasetModel, target_column: str) -> Dict[str, Any]:

@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useState } from 'react'
 import { TrendingUp, TrendingDown, Minus, BarChart2, Info } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, BarChart, Bar } from 'recharts'
 import { Card, CardHeader, EmptyState, LoadingState, ErrorState, Tooltip } from '../components/ui'
@@ -28,10 +28,12 @@ const MetricRow = ({ name, before, after, delta }) => {
 export default function Benchmark() {
   const { jobs } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
-  const completedJob = jobList.find((j) => j.status === 'completed')
-  const { benchmark, loading, error } = useBenchmark(completedJob?.id)
+  const completedJobs = jobList.filter((j) => j.status === 'completed')
+  const [selectedJobId, setSelectedJobId] = useState('')
+  const activeJob = completedJobs.find((j) => j.id === selectedJobId) || completedJobs[0]
+  const { benchmark, loading, error } = useBenchmark(activeJob?.id)
 
-  if (loading && completedJob?.id) return <LoadingState message="Loading benchmark data..." />
+  if (loading && activeJob?.id) return <LoadingState message="Loading benchmark data..." />
   if (error) return <ErrorState message={error} />
 
   if (!benchmark) {
@@ -49,14 +51,30 @@ export default function Benchmark() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-gray-900">Benchmark & Impact</h2>
-        <p className="text-sm text-gray-500 mt-0.5">
-          Downstream model performance before and after applying {benchmark.corrections_applied} label correction{benchmark.corrections_applied !== 1 ? 's' : ''}.
-        </p>
-        <p className="text-xs text-gray-400 mt-1">
-          Note: Results are based on empirical cross-validation on available data. Improvements may vary.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-gray-900">Benchmark & Impact</h2>
+          <p className="text-sm text-gray-500 mt-0.5">
+            Downstream model performance before and after applying {benchmark.corrections_applied} label correction{benchmark.corrections_applied !== 1 ? 's' : ''}.
+          </p>
+          <p className="text-xs text-gray-400 mt-1">
+            {benchmark.summary || 'Note: Results are based on empirical cross-validation on available data. Improvements may vary.'}
+          </p>
+        </div>
+        {completedJobs.length > 1 && (
+          <select
+            value={activeJob?.id || ''}
+            onChange={(e) => setSelectedJobId(e.target.value)}
+            className="text-sm border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-500"
+            aria-label="Select analysis job"
+          >
+            {completedJobs.map((j) => (
+              <option key={j.id} value={j.id}>
+                {j.dataset_name} — {new Date(j.completed_at || j.created_at).toLocaleString()}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
 
       {/* Metrics table */}

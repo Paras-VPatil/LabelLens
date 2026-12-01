@@ -7,6 +7,7 @@ import os
 import json
 import threading
 import logging
+from collections import OrderedDict
 from typing import Dict, List, Optional, Any
 from pathlib import Path
 import numpy as np
@@ -35,6 +36,9 @@ class StorageManager:
         self._audit_loggers: Dict[str, AuditLogger] = {}
         self._job_arrays_cache: Dict[str, Dict[str, Any]] = {}
         self._benchmark_cache: Dict[str, Dict[str, Any]] = {}
+        self._benchmark_baseline_cache: Dict[str, Dict[str, float]] = {}
+        self._results_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
+        self._results_summary_cache: OrderedDict[str, Dict[str, Any]] = OrderedDict()
 
         # Initialize SQLite schema
         init_db(self._db_path)
@@ -372,6 +376,15 @@ class StorageManager:
                 return jobs
 
     # ------------------ Results Operations ------------------
+    @staticmethod
+    def _build_lightweight_summary(results: Dict[str, Any]) -> Dict[str, Any]:
+        """Extract lightweight result metadata without large per-row/matrix payloads."""
+        heavy_keys = {"ranked_queue", "signals", "oof_probs"}
+        summary_doc = {k: v for k, v in results.items() if k not in heavy_keys}
+        if "total_candidates" not in summary_doc:
+            summary_doc["total_candidates"] = len(results.get("ranked_queue", []))
+        return summary_doc
+
     def save_results(self, result_id: str, results: Dict[str, Any]):
         with self._lock:
             job_id = results.get("job_id", "")
@@ -386,16 +399,62 @@ class StorageManager:
                         created_at = excluded.created_at
                 """, (result_id, job_id, json.dumps(results), created_at))
 
+            # Update bounded hot caches (avoid keeping stale entries)
+            self._results_cache[result_id] = results
+            self._results_cache.move_to_end(result_id)
+            while len(self._results_cache) > 4:
+                self._results_cache.popitem(last=False)
+
+            self._results_summary_cache[result_id] = self._build_lightweight_summary(results)
+            self._results_summary_cache.move_to_end(result_id)
+            while len(self._results_summary_cache) > 32:
+                self._results_summary_cache.popitem(last=False)
+
     def get_results(self, result_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
+            if result_id in self._results_cache:
+                self._results_cache.move_to_end(result_id)
+                return dict(self._results_cache[result_id])
+
             with db_session(self._db_path) as conn:
                 row = conn.execute("SELECT data_json FROM results WHERE result_id = ?", (result_id,)).fetchone()
                 if not row:
                     return None
-                return json.loads(row["data_json"])
+                parsed = json.loads(row["data_json"])
+
+            self._results_cache[result_id] = parsed
+            self._results_cache.move_to_end(result_id)
+            while len(self._results_cache) > 4:
+                self._results_cache.popitem(last=False)
+
+            if result_id not in self._results_summary_cache:
+                self._results_summary_cache[result_id] = self._build_lightweight_summary(parsed)
+                self._results_summary_cache.move_to_end(result_id)
+                while len(self._results_summary_cache) > 32:
+                    self._results_summary_cache.popitem(last=False)
+
+            return dict(parsed)
+
+    def get_results_summary(self, result_id: str) -> Optional[Dict[str, Any]]:
+        """Return lightweight summary metadata without transferring multi-MB matrices."""
+        with self._lock:
+            if result_id in self._results_summary_cache:
+                self._results_summary_cache.move_to_end(result_id)
+                return dict(self._results_summary_cache[result_id])
+
+            full = self.get_results(result_id)
+            if not full:
+                return None
+            summary_doc = self._build_lightweight_summary(full)
+            self._results_summary_cache[result_id] = summary_doc
+            return dict(summary_doc)
 
     # ------------------ Corrections Operations ------------------
     def save_correction(self, job_id: str, correction: Dict[str, Any]):
+        action_val = correction.get("action") or correction.get("status") or "relabel"
+        reviewer_val = correction.get("reviewer") or correction.get("reviewer_id") or "human_reviewer"
+        ts_val = correction.get("timestamp") or correction.get("corrected_at") or ""
+        notes_val = correction.get("notes") if correction.get("notes") is not None else correction.get("reason")
         with self._lock:
             with db_session(self._db_path) as conn:
                 conn.execute("""
@@ -408,13 +467,46 @@ class StorageManager:
                     str(correction.get("record_id", "")),
                     str(correction.get("original_label", "")),
                     str(correction.get("corrected_label", "")),
-                    str(correction.get("action", "relabel")),
-                    str(correction.get("reviewer", "human_reviewer")),
-                    str(correction.get("timestamp", "")),
-                    correction.get("notes"),
+                    str(action_val),
+                    str(reviewer_val),
+                    str(ts_val),
+                    notes_val,
                     correction.get("confidence"),
                     correction.get("priority_score"),
                 ))
+            self._benchmark_cache.pop(job_id, None)
+
+    def save_corrections_batch(self, job_id: str, corrections: List[Dict[str, Any]]):
+        """Persist multiple corrections inside a single SQLite transaction."""
+        if not corrections:
+            return
+        rows = []
+        for c in corrections:
+            action_val = c.get("action") or c.get("status") or "relabel"
+            reviewer_val = c.get("reviewer") or c.get("reviewer_id") or "human_reviewer"
+            ts_val = c.get("timestamp") or c.get("corrected_at") or ""
+            notes_val = c.get("notes") if c.get("notes") is not None else c.get("reason")
+            rows.append((
+                job_id,
+                str(c.get("record_id", "")),
+                str(c.get("original_label", "")),
+                str(c.get("corrected_label", "")),
+                str(action_val),
+                str(reviewer_val),
+                str(ts_val),
+                notes_val,
+                c.get("confidence"),
+                c.get("priority_score"),
+            ))
+        with self._lock:
+            with db_session(self._db_path) as conn:
+                conn.executemany("""
+                    INSERT INTO corrections (
+                        job_id, record_id, original_label, corrected_label,
+                        action, reviewer, timestamp, notes, confidence, priority_score
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, rows)
+            self._benchmark_cache.pop(job_id, None)
 
     def get_corrections(self, job_id: str) -> List[Dict[str, Any]]:
         with self._lock:
@@ -422,7 +514,20 @@ class StorageManager:
                 rows = conn.execute(
                     "SELECT * FROM corrections WHERE job_id = ? ORDER BY timestamp ASC", (job_id,)
                 ).fetchall()
-                return [dict(r) for r in rows]
+                out = []
+                for r in rows:
+                    d = dict(r)
+                    raw_action = str(d.get("action") or "relabel")
+                    ui_status = "applied" if raw_action == "relabel" else raw_action
+                    d.setdefault("status", ui_status)
+                    d.setdefault("reviewer_id", d.get("reviewer") or "human")
+                    d.setdefault("corrected_at", d.get("timestamp") or "")
+                    d.setdefault("reason", d.get("notes") or "")
+                    rec_id = str(d.get("record_id", ""))
+                    if rec_id.startswith("rec-") and rec_id[4:].isdigit():
+                        d.setdefault("sample_index", int(rec_id[4:]))
+                    out.append(d)
+                return out
 
     # ------------------ Versioning & Audit ------------------
     def get_version_manager(self, job_id: str) -> DatasetVersionManager:
@@ -493,6 +598,14 @@ class StorageManager:
                 "corrections_count": num_corrections,
                 "data": data,
             }
+
+    def get_benchmark_baseline(self, job_id: str) -> Optional[Dict[str, float]]:
+        with self._lock:
+            return self._benchmark_baseline_cache.get(job_id)
+
+    def set_benchmark_baseline(self, job_id: str, metrics: Dict[str, float]):
+        with self._lock:
+            self._benchmark_baseline_cache[job_id] = dict(metrics)
 
 
 # Global storage instance
