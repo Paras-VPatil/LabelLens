@@ -32,7 +32,9 @@ function ResultsContent({ results }) {
   const medCount = results.summary?.medium_priority ?? (results.ranked_queue?.filter(r => (r.priority === 'medium' || r.priority_level === 'medium'))?.length ?? 0)
   const lowCount = results.summary?.low_priority ?? (results.ranked_queue?.filter(r => (r.priority === 'low' || r.priority_level === 'low'))?.length ?? Math.max(0, totalCount - highCount - medCount))
   const suspiciousCount = results.summary?.suspicious_labels ?? (highCount + medCount)
-  const healthScore = results.summary?.health_score ?? (totalCount > 0 ? Math.max(0, 1 - (suspiciousCount / totalCount)) : 0.92)
+  const healthScore = results.summary?.health_score ?? null
+  const estImpact = results.summary?.estimated_correction_impact ?? null
+  const noiseCi = results.summary?.estimated_noise_rate_ci
 
   const summary = {
     total_records: totalCount,
@@ -41,7 +43,7 @@ function ResultsContent({ results }) {
     medium_priority: medCount,
     low_priority: lowCount,
     health_score: healthScore,
-    estimated_correction_impact: results.summary?.estimated_correction_impact ?? 0.045,
+    estimated_correction_impact: estImpact,
     review_pending: results.summary?.review_pending ?? suspiciousCount,
     corrections_applied: results.summary?.corrections_applied ?? 0,
   }
@@ -51,23 +53,21 @@ function ResultsContent({ results }) {
     { label: 'Medium', count: summary.medium_priority, pct: totalCount > 0 ? Math.round((summary.medium_priority / totalCount) * 100) : 0 },
     { label: 'Low', count: summary.low_priority, pct: totalCount > 0 ? Math.round((summary.low_priority / totalCount) * 100) : 0 },
   ]
-  const signal_distribution = results.signal_distribution || [
-    { signal: 'Model Uncertainty', flagged: Math.round(summary.suspicious_labels * 0.6), pct: 60 },
-    { signal: 'Neighborhood Disagreement', flagged: Math.round(summary.suspicious_labels * 0.5), pct: 50 },
-    { signal: 'Ensemble Disagreement', flagged: Math.round(summary.suspicious_labels * 0.4), pct: 40 },
-    { signal: 'Feature Outlierness', flagged: Math.round(summary.suspicious_labels * 0.3), pct: 30 },
-  ]
-  const confidence_buckets = results.confidence_buckets || [
-    { bucket: '0-20%', count: 5 },
-    { bucket: '20-40%', count: 12 },
-    { bucket: '40-60%', count: 25 },
-    { bucket: '60-80%', count: 40 },
-    { bucket: '80-100%', count: 68 },
-  ]
+  const signal_distribution = results.signal_distribution || []
+  const confidence_buckets = (results.confidence_buckets || []).map((b) => ({
+    ...b,
+    bucket: b.bucket || b.range || '',
+  }))
   const signal_definitions = results.signal_definitions || []
 
-  const healthPct = Math.round((summary.health_score || 0.9) * 100)
+  const healthPct = summary.health_score != null ? `${Math.round(summary.health_score * 100)}%` : 'N/A'
+  const impactLabel = summary.estimated_correction_impact != null
+    ? `+${(summary.estimated_correction_impact * 100).toFixed(1)}%`
+    : 'N/A'
   const flaggedPct = ((summary.suspicious_labels / Math.max(1, summary.total_records)) * 100).toFixed(1)
+  const ciText = Array.isArray(noiseCi) && noiseCi.length === 2
+    ? ` (noise ${(noiseCi[0] * 100).toFixed(1)}%–${(noiseCi[1] * 100).toFixed(1)}% 95% CI)`
+    : ''
   const analyzedAt = results.analyzed_at || results.created_at || new Date().toISOString()
 
   return (
@@ -98,9 +98,9 @@ function ResultsContent({ results }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
           title="Dataset Health"
-          value={`${healthPct}%`}
+          value={healthPct}
           icon={ShieldCheck}
-          subtitle={`${flaggedPct}% records flagged`}
+          subtitle={`${flaggedPct}% flagged${ciText}`}
         />
         <StatCard
           title="Suspicious Labels"
@@ -116,9 +116,9 @@ function ResultsContent({ results }) {
         />
         <StatCard
           title="Est. Impact"
-          value={`+${(summary.estimated_correction_impact * 100).toFixed(1)}%`}
+          value={impactLabel}
           icon={TrendingUp}
-          subtitle="Estimated F1 improvement"
+          subtitle={estImpact != null ? 'Computed benefit heuristic' : 'Not available'}
         />
       </div>
 
@@ -162,15 +162,19 @@ function ResultsContent({ results }) {
             }
           />
           <div className="h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={signal_distribution} layout="vertical" barSize={16}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 11 }} />
-                <YAxis dataKey="signal" type="category" tick={{ fontSize: 11 }} width={140} />
-                <RechartsTooltip formatter={(v) => [v.toLocaleString(), 'Flagged']} />
-                <Bar dataKey="flagged" fill={SIGNAL_COLOR} radius={[0, 4, 4, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {signal_distribution.length === 0 ? (
+              <div className="h-full flex items-center justify-center text-xs text-gray-400">Signal distribution data not available.</div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={signal_distribution} layout="vertical" barSize={16}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" horizontal={false} />
+                  <XAxis type="number" tick={{ fontSize: 11 }} />
+                  <YAxis dataKey="signal" type="category" tick={{ fontSize: 11 }} width={140} />
+                  <RechartsTooltip formatter={(v) => [v.toLocaleString(), 'Flagged']} />
+                  <Bar dataKey="flagged" fill={SIGNAL_COLOR} radius={[0, 4, 4, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </Card>
       </div>
@@ -179,18 +183,22 @@ function ResultsContent({ results }) {
       <Card>
         <CardHeader
           title="Label Confidence Distribution"
-          subtitle="Model prediction confidence for flagged records"
+          subtitle="Out-of-fold model confidence across dataset records"
         />
         <div className="h-44">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={confidence_buckets} barSize={40}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="range" tick={{ fontSize: 12 }} />
-              <YAxis tick={{ fontSize: 12 }} />
-              <RechartsTooltip />
-              <Bar dataKey="count" fill="#6366f1" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          {confidence_buckets.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-xs text-gray-400">Confidence histogram not available.</div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={confidence_buckets} barSize={40}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                <XAxis dataKey="bucket" tick={{ fontSize: 12 }} />
+                <YAxis tick={{ fontSize: 12 }} />
+                <RechartsTooltip />
+                <Bar dataKey="count" fill="#6366f1" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </Card>
 

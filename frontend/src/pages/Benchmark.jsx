@@ -86,26 +86,32 @@ export default function Benchmark() {
       {/* Budget curves */}
       <Card>
         <CardHeader
-          title="Priority Review vs Random Review"
-          subtitle="F1 Macro improvement as review budget increases"
+          title="Applied Review Recovery vs Random Selection"
+          subtitle="Downstream F1 Macro across cumulative reviewed sample subsets vs averaged random draws"
           action={
-            <Tooltip content="Shows how much F1 improves if you review records in priority order vs randomly. A larger gap means the priority ranking is more effective." side="left">
+            <Tooltip content="Evaluated via 3-fold cross-validation at cumulative subsets of your applied corrections vs repeated random draws of the exact same sample count." side="left">
               <Info className="w-4 h-4 text-gray-400 cursor-help" aria-label="Info" />
             </Tooltip>
           }
         />
         <div className="h-64">
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={budgetData}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-              <XAxis dataKey="budget_pct" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} label={{ value: 'Review Budget (%)', position: 'insideBottom', offset: -2, fontSize: 11 }} />
-              <YAxis tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
-              <RechartsTooltip formatter={(v, n) => [`${(v * 100).toFixed(1)}%`, n]} />
-              <Legend />
-              <Line type="monotone" dataKey="priority_f1" name="Priority Review" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
-              <Line type="monotone" dataKey="random_f1" name="Random Review" stroke="#9ca3af" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3 }} />
-            </LineChart>
-          </ResponsiveContainer>
+          {budgetData.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-sm text-gray-400">
+              No evaluated recovery curve available yet. Apply label corrections in the Review Queue first.
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={budgetData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
+                <XAxis dataKey="budget_pct" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} label={{ value: 'Review Budget (%)', position: 'insideBottom', offset: -2, fontSize: 11 }} />
+                <YAxis tickFormatter={(v) => `${(v * 100).toFixed(0)}%`} tick={{ fontSize: 12 }} domain={['auto', 'auto']} />
+                <RechartsTooltip formatter={(v, n) => [`${(v * 100).toFixed(1)}%`, n]} />
+                <Legend />
+                <Line type="monotone" dataKey="priority_f1" name="Priority Review" stroke="#6366f1" strokeWidth={2} dot={{ r: 3 }} />
+                <Line type="monotone" dataKey="random_f1" name="Random Review" stroke="#9ca3af" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3 }} />
+              </LineChart>
+            </ResponsiveContainer>
+          )}
         </div>
       </Card>
 

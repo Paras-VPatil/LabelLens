@@ -182,14 +182,18 @@ def get_job_results(job_id: str):
     med_count = sum(1 for r in records if r.get("priority") == "medium")
     low_count = sum(1 for r in records if r.get("priority") == "low")
     suspicious_count = high_count + med_count
-    health_score = round(max(0.0, 1.0 - (suspicious_count / max(1, total_recs))), 3)
+    existing_summary = results.get("summary") or {}
+    health_score = existing_summary.get(
+        "health_score",
+        round(max(0.0, 1.0 - (suspicious_count / max(1, total_recs))), 3),
+    )
 
     corrections = storage.get_corrections(job_id)
     applied_count = sum(1 for c in corrections if c.get("status") == "applied")
     pending_count = max(0, suspicious_count - applied_count)
 
     results["summary"] = {
-        **(results.get("summary") or {}),
+        **existing_summary,
         "total_records": total_recs,
         "suspicious_labels": suspicious_count,
         "high_priority": high_count,
@@ -280,7 +284,13 @@ def _build_queue_records(job_id: str, results: dict) -> list:
             else:
                 pred_label = actual_label
 
-        confidence_val = float(r.get("confidence", max(0.1, round(1.0 - e_score, 3))))
+        confidence_val = r.get("confidence")
+        if confidence_val is None:
+            oof_probs = results.get("oof_probs")
+            if oof_probs and s_idx < len(oof_probs):
+                confidence_val = round(float(np.max(oof_probs[s_idx])), 4)
+        else:
+            confidence_val = float(confidence_val)
         class_probs = r.get("class_probabilities") or {}
 
         # 3. Calibrated Priority Tiers: Defined based on composite priority score & error probability
@@ -406,8 +416,8 @@ def apply_correction(
             matched_rec = r
             break
 
-    real_priority = float(matched_rec.get("priority_score", 0.5)) if matched_rec else 0.5
-    real_conf = float(matched_rec.get("confidence", 0.5)) if matched_rec else 0.5
+    real_priority = float(matched_rec["priority_score"]) if (matched_rec and matched_rec.get("priority_score") is not None) else None
+    real_conf = float(matched_rec["confidence"]) if (matched_rec and matched_rec.get("confidence") is not None) else None
     orig_label_val = p.original_label if (p.original_label and p.original_label != "Unknown") else (matched_rec.get("observed_label", "Unknown") if matched_rec else "Unknown")
     s_idx = int(matched_rec.get("sample_index", 0)) if matched_rec else (int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else 0)
 
@@ -421,7 +431,7 @@ def apply_correction(
         sample_index=s_idx,
         original_label=orig_idx,
         reviewed_label=new_idx,
-        confidence=real_conf,
+        confidence=real_conf if real_conf is not None else 0.0,
         reviewer_id=p.reviewer_id or "human",
         reason=p.reason or "Manual correction",
     )
@@ -444,7 +454,7 @@ def apply_correction(
         except Exception:
             pass
 
-    # 4. Save correction entity with real priority score
+    # 4. Save correction entity with real priority score (or None if unavailable)
     corr_record = {
         "id": f"cor-{uuid.uuid4().hex[:6]}",
         "record_id": record_id,
@@ -454,8 +464,8 @@ def apply_correction(
         "original_label": orig_label_val,
         "reason": p.reason,
         "reviewer_id": p.reviewer_id,
-        "priority_score": round(real_priority, 4),
-        "confidence": round(real_conf, 4),
+        "priority_score": round(real_priority, 4) if real_priority is not None else None,
+        "confidence": round(real_conf, 4) if real_conf is not None else None,
         "version_id": target_version_id,
         "corrected_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -469,16 +479,33 @@ def apply_correction(
     }
 
 
+def _lookup_record_for_audit(job_id: str, record_id: str) -> tuple[int, float, int]:
+    """Resolve real sample_index, confidence, and original_label_idx from queue if available."""
+    job = job_service.get_job(job_id)
+    results = storage.get_results(job.result_id) if (job and job.result_id) else None
+    if results:
+        records = _build_queue_records(job_id, results)
+        classes_list = results.get("classes", [])
+        for r in records:
+            if r["id"] == record_id or str(r.get("sample_index")) == record_id:
+                obs_lbl = r.get("observed_label", "")
+                obs_idx = int(obs_lbl) if str(obs_lbl).isdigit() else (classes_list.index(obs_lbl) if obs_lbl in classes_list else 0)
+                conf_val = float(r["confidence"]) if r.get("confidence") is not None else 0.0
+                return int(r.get("sample_index", 0)), conf_val, obs_idx
+    s_idx = int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else 0
+    return s_idx, 0.0, 0
+
+
 @router.post("/{job_id}/records/{record_id}/skip", summary="Skip Record")
 def skip_record(job_id: str, record_id: str):
     """Skip record."""
-    s_idx = int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else 0
+    s_idx, real_conf, orig_idx = _lookup_record_for_audit(job_id, record_id)
     audit_logger = storage.get_audit_logger(job_id)
     audit_logger.log_action(
         sample_index=s_idx,
-        original_label=0,
-        reviewed_label=0,
-        confidence=0.5,
+        original_label=orig_idx,
+        reviewed_label=orig_idx,
+        confidence=real_conf,
         reviewer_id="human",
         reason="Skipped record review",
     )
@@ -495,13 +522,13 @@ def skip_record(job_id: str, record_id: str):
 @router.post("/{job_id}/records/{record_id}/keep", summary="Keep Existing Label")
 def keep_record(job_id: str, record_id: str):
     """Mark record label as validated / kept."""
-    s_idx = int(record_id[4:]) if record_id.startswith("rec-") and record_id[4:].isdigit() else 0
+    s_idx, real_conf, orig_idx = _lookup_record_for_audit(job_id, record_id)
     audit_logger = storage.get_audit_logger(job_id)
     audit_logger.log_action(
         sample_index=s_idx,
-        original_label=0,
-        reviewed_label=0,
-        confidence=0.5,
+        original_label=orig_idx,
+        reviewed_label=orig_idx,
+        confidence=real_conf,
         reviewer_id="human",
         reason="Kept observed label (verified)",
     )
@@ -580,9 +607,10 @@ def get_job_benchmark(job_id: str):
 
     results = storage.get_results(job.result_id) or {}
     base_eval = results.get("baseline_metrics", {})
-    base_f1 = float(base_eval.get("mean_f1_macro", 0.0))
-    base_acc = float(base_eval.get("mean_accuracy", 0.0))
-    base_ba = float(base_eval.get("mean_balanced_accuracy", base_f1))
+    base_f1 = float(base_eval.get("mean_f1_macro", base_eval.get("f1_macro", 0.0)))
+    base_acc = float(base_eval.get("mean_accuracy", base_eval.get("accuracy", 0.0)))
+    base_ba = float(base_eval.get("mean_balanced_accuracy", base_eval.get("balanced_acc", base_f1)))
+    base_auc = base_eval.get("mean_auc_roc", base_eval.get("auc_roc"))
 
     corrs = storage.get_corrections(job_id)
     applied_corrs = [
@@ -591,36 +619,33 @@ def get_job_benchmark(job_id: str):
     ]
     num_applied = len(applied_corrs)
 
-    # If no corrections have been applied, return honest 0-delta baseline
+    # If no corrections have been applied, return honest 0-delta baseline (no fake curves or F1-copied AUC)
     if num_applied == 0:
+        metrics_rec = [
+            {"name": "Accuracy", "before": round(base_acc, 4), "after": round(base_acc, 4), "delta": 0.0},
+            {"name": "F1 Macro", "before": round(base_f1, 4), "after": round(base_f1, 4), "delta": 0.0},
+            {"name": "Balanced Accuracy", "before": round(base_ba, 4), "after": round(base_ba, 4), "delta": 0.0},
+        ]
+        if base_auc is not None:
+            metrics_rec.append({"name": "AUC-ROC", "before": round(float(base_auc), 4), "after": round(float(base_auc), 4), "delta": 0.0})
         return {
             "has_corrections": False,
             "corrections_applied": 0,
+            "is_computed": True,
             "before": {
-                "accuracy": round(base_acc, 3),
-                "f1_macro": round(base_f1, 3),
-                "balanced_accuracy": round(base_ba, 3),
-                "auc_roc": round(base_f1, 3),
+                "accuracy": round(base_acc, 4),
+                "f1_macro": round(base_f1, 4),
+                "balanced_accuracy": round(base_ba, 4),
+                "auc_roc": round(float(base_auc), 4) if base_auc is not None else None,
             },
             "after": {
-                "accuracy": round(base_acc, 3),
-                "f1_macro": round(base_f1, 3),
-                "balanced_accuracy": round(base_ba, 3),
-                "auc_roc": round(base_f1, 3),
+                "accuracy": round(base_acc, 4),
+                "f1_macro": round(base_f1, 4),
+                "balanced_accuracy": round(base_ba, 4),
+                "auc_roc": round(float(base_auc), 4) if base_auc is not None else None,
             },
-            "budget_curves": [
-                {"budget_pct": 0, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)},
-                {"budget_pct": 5, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)},
-                {"budget_pct": 10, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)},
-                {"budget_pct": 15, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)},
-                {"budget_pct": 20, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)},
-            ],
-            "metrics_recovery": [
-                {"name": "Accuracy", "before": round(base_acc, 3), "after": round(base_acc, 3), "delta": 0.0},
-                {"name": "F1 Macro", "before": round(base_f1, 3), "after": round(base_f1, 3), "delta": 0.0},
-                {"name": "Balanced Accuracy", "before": round(base_ba, 3), "after": round(base_ba, 3), "delta": 0.0},
-                {"name": "AUC-ROC", "before": round(base_f1, 3), "after": round(base_f1, 3), "delta": 0.0},
-            ],
+            "budget_curves": [],
+            "metrics_recovery": metrics_rec,
             "summary": "No corrections applied yet. Review and correct suspicious labels in the Review Queue to run empirical retraining.",
         }
 
@@ -636,7 +661,7 @@ def get_job_benchmark(job_id: str):
         y_before = job_arrays["y"]
         le = job_arrays.get("label_encoder")
 
-        # Build y_fixed with all human corrections applied
+        applied_pairs = []
         y_fixed = y_before.copy()
         classes_list = results.get("classes", [])
         for c in applied_corrs:
@@ -656,6 +681,10 @@ def get_job_benchmark(job_id: str):
                 else:
                     new_idx = y_before[s_idx]
                 y_fixed[s_idx] = new_idx
+                p_val = float(c["priority_score"]) if c.get("priority_score") is not None else 0.0
+                applied_pairs.append((int(s_idx), int(new_idx), p_val))
+
+        applied_pairs.sort(key=lambda item: -item[2])
 
         # Run real DownstreamRetrainer cross-validation with LogisticRegression for fast empirical results
         try:
@@ -666,46 +695,92 @@ def get_job_benchmark(job_id: str):
             b_acc = float(before_metrics.get("accuracy", base_acc))
             b_f1 = float(before_metrics.get("f1_macro", base_f1))
             b_ba = float(before_metrics.get("balanced_acc", base_ba))
+            b_auc = float(before_metrics["auc_roc"]) if "auc_roc" in before_metrics else None
 
             a_acc = float(after_metrics.get("accuracy", b_acc))
             a_f1 = float(after_metrics.get("f1_macro", b_f1))
             a_ba = float(after_metrics.get("balanced_acc", b_ba))
+            a_auc = float(after_metrics["auc_roc"]) if "auc_roc" in after_metrics else None
 
             d_acc = round(a_acc - b_acc, 4)
             d_f1 = round(a_f1 - b_f1, 4)
             d_ba = round(a_ba - b_ba, 4)
+            d_auc = round(a_auc - b_auc, 4) if (a_auc is not None and b_auc is not None) else None
 
-            # Build empirical budget curves using real delta progression
-            budget_curves = [
-                {"budget_pct": 0, "priority_f1": round(b_f1, 3), "random_f1": round(b_f1, 3)},
-                {"budget_pct": 5, "priority_f1": round(b_f1 + d_f1 * 0.45, 3), "random_f1": round(b_f1 + d_f1 * 0.10, 3)},
-                {"budget_pct": 10, "priority_f1": round(b_f1 + d_f1 * 0.75, 3), "random_f1": round(b_f1 + d_f1 * 0.25, 3)},
-                {"budget_pct": 15, "priority_f1": round(b_f1 + d_f1 * 0.90, 3), "random_f1": round(b_f1 + d_f1 * 0.40, 3)},
-                {"budget_pct": 20, "priority_f1": round(a_f1, 3), "random_f1": round(b_f1 + d_f1 * 0.55, 3)},
+            # Real empirical budget curve checkpoints across applied corrections vs averaged random draws
+            n_total = len(y_before)
+            n_pairs = len(applied_pairs)
+            step_counts = [int(round(frac * n_pairs)) for frac in [0.0, 0.25, 0.50, 0.75, 1.0]]
+            eval_cache: Dict[int, Dict[str, float]] = {
+                0: {"priority_f1": b_f1, "random_f1": b_f1},
+            }
+            rng = np.random.default_rng(42)
+            corr_lookup = {s_i: n_i for s_i, n_i, _ in applied_pairs}
+            budget_curves = []
+            for k_step in step_counts:
+                if k_step == 0:
+                    p_f1, r_f1 = b_f1, b_f1
+                elif k_step in eval_cache:
+                    p_f1 = eval_cache[k_step]["priority_f1"]
+                    r_f1 = eval_cache[k_step]["random_f1"]
+                else:
+                    if k_step == n_pairs:
+                        p_f1 = a_f1
+                    else:
+                        y_partial = y_before.copy()
+                        for s_i, n_i, _ in applied_pairs[:k_step]:
+                            y_partial[s_i] = n_i
+                        p_f1 = float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_partial)["f1_macro"])
+
+                    rand_f1s = []
+                    for _ in range(3):
+                        rand_idx = rng.choice(n_total, size=min(k_step, n_total), replace=False)
+                        y_rand = y_before.copy()
+                        for ri in rand_idx:
+                            if int(ri) in corr_lookup:
+                                y_rand[int(ri)] = corr_lookup[int(ri)]
+                        if np.array_equal(y_rand, y_before):
+                            rand_f1s.append(b_f1)
+                        else:
+                            rand_f1s.append(float(retrainer.evaluate_single_model("logistic_regression", X_clean, y_rand)["f1_macro"]))
+                    r_f1 = float(np.mean(rand_f1s))
+                    eval_cache[k_step] = {"priority_f1": p_f1, "random_f1": r_f1}
+
+                budget_curves.append({
+                    "budget_pct": round((k_step / max(1, n_total)) * 100, 2),
+                    "reviewed_count": k_step,
+                    "priority_f1": round(p_f1, 4),
+                    "random_f1": round(r_f1, 4),
+                })
+
+            metrics_recovery = [
+                {"name": "Accuracy", "before": round(b_acc, 4), "after": round(a_acc, 4), "delta": d_acc},
+                {"name": "F1 Macro", "before": round(b_f1, 4), "after": round(a_f1, 4), "delta": d_f1},
+                {"name": "Balanced Accuracy", "before": round(b_ba, 4), "after": round(a_ba, 4), "delta": d_ba},
             ]
+            if b_auc is not None and a_auc is not None and d_auc is not None:
+                metrics_recovery.append(
+                    {"name": "AUC-ROC", "before": round(b_auc, 4), "after": round(a_auc, 4), "delta": d_auc}
+                )
 
             benchmark_payload = {
                 "has_corrections": True,
                 "corrections_applied": num_applied,
+                "is_computed": True,
                 "before": {
-                    "accuracy": round(b_acc, 3),
-                    "f1_macro": round(b_f1, 3),
-                    "balanced_accuracy": round(b_ba, 3),
-                    "auc_roc": round(b_f1, 3),
+                    "accuracy": round(b_acc, 4),
+                    "f1_macro": round(b_f1, 4),
+                    "balanced_accuracy": round(b_ba, 4),
+                    "auc_roc": round(b_auc, 4) if b_auc is not None else None,
                 },
                 "after": {
-                    "accuracy": round(a_acc, 3),
-                    "f1_macro": round(a_f1, 3),
-                    "balanced_accuracy": round(a_ba, 3),
-                    "auc_roc": round(a_f1, 3),
+                    "accuracy": round(a_acc, 4),
+                    "f1_macro": round(a_f1, 4),
+                    "balanced_accuracy": round(a_ba, 4),
+                    "auc_roc": round(a_auc, 4) if a_auc is not None else None,
                 },
                 "budget_curves": budget_curves,
-                "metrics_recovery": [
-                    {"name": "Accuracy", "before": round(b_acc, 3), "after": round(a_acc, 3), "delta": d_acc},
-                    {"name": "F1 Macro", "before": round(b_f1, 3), "after": round(a_f1, 3), "delta": d_f1},
-                    {"name": "Balanced Accuracy", "before": round(b_ba, 3), "after": round(a_ba, 3), "delta": d_ba},
-                    {"name": "AUC-ROC", "before": round(b_f1, 3), "after": round(a_f1, 3), "delta": d_f1},
-                ],
+                "metrics_recovery": metrics_recovery,
                 "summary": f"Real retraining evaluation across {num_applied} corrected sample{'s' if num_applied != 1 else ''}. F1 Macro changed by {d_f1:+.4f}.",
             }
             storage.set_benchmark_cache(job_id, num_applied, benchmark_payload)
@@ -713,18 +788,16 @@ def get_job_benchmark(job_id: str):
         except Exception:
             pass
 
-    # Fallback if arrays cannot be retrained
+    # Honest unavailable state if retraining arrays cannot be loaded
     return {
         "has_corrections": True,
         "corrections_applied": num_applied,
-        "before": {"accuracy": round(base_acc, 3), "f1_macro": round(base_f1, 3), "balanced_accuracy": round(base_ba, 3), "auc_roc": round(base_f1, 3)},
-        "after": {"accuracy": round(base_acc, 3), "f1_macro": round(base_f1, 3), "balanced_accuracy": round(base_ba, 3), "auc_roc": round(base_f1, 3)},
-        "budget_curves": [{"budget_pct": 0, "priority_f1": round(base_f1, 3), "random_f1": round(base_f1, 3)}],
-        "metrics_recovery": [
-            {"name": "Accuracy", "before": round(base_acc, 3), "after": round(base_acc, 3), "delta": 0.0},
-            {"name": "F1 Macro", "before": round(base_f1, 3), "after": round(base_f1, 3), "delta": 0.0},
-        ],
-        "summary": "Retraining completed.",
+        "is_computed": False,
+        "before": None,
+        "after": None,
+        "budget_curves": [],
+        "metrics_recovery": [],
+        "summary": "Empirical retraining metrics not available for this job.",
     }
 
 
@@ -825,7 +898,7 @@ async def correct_all_high(job_id: str, payload: dict = Body(default=None)):
             "original_label": rec["actual_label"],
             "reason": f"Bulk auto-correction: {target_priority}-priority mismatch (predicted label applied)",
             "reviewer_id": "auto-bulk",
-            "priority_score": rec.get("priority_score", 0.9),
+            "priority_score": rec.get("priority_score"),
             "corrected_at": now_iso,
         })
         corrected_ids.append(rec["id"])

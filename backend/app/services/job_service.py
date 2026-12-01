@@ -433,9 +433,21 @@ class JobService:
 
                 estimated_noise_rate = confident_errors / max(1, n_samples)
                 health_score = max(0.0, min(1.0, 1.0 - estimated_noise_rate))
+                health_method = "confident_learning_estimate"
             else:
                 estimated_noise_rate = suspicious_count / max(1, total_recs)
                 health_score = max(0.0, min(1.0, 1.0 - (suspicious_count / max(1, total_recs))))
+                health_method = "suspicious_fraction_estimate"
+
+            # 95% Wilson score interval for estimated noise rate
+            n_eff = max(1, n_samples)
+            z = 1.96
+            p_hat = estimated_noise_rate
+            denom = 1.0 + (z ** 2) / n_eff
+            center = (p_hat + (z ** 2) / (2.0 * n_eff)) / denom
+            half_width = z * np.sqrt((p_hat * (1.0 - p_hat) + (z ** 2) / (4.0 * n_eff)) / n_eff) / denom
+            noise_ci_low = float(max(0.0, center - half_width))
+            noise_ci_high = float(min(1.0, center + half_width))
 
             # 4. Real Estimated Correction Impact (mean expected benefit of top review candidates)
             if "expected_benefit" in ranked_queue and len(ranked_queue) > 0:
@@ -496,7 +508,9 @@ class JobService:
                     "medium_priority": med_count,
                     "low_priority": low_count,
                     "health_score": round(health_score, 3),
+                    "health_score_method": health_method,
                     "estimated_noise_rate": round(estimated_noise_rate, 4),
+                    "estimated_noise_rate_ci": [round(noise_ci_low, 4), round(noise_ci_high, 4)],
                     "estimated_correction_impact": est_impact,
                     "review_pending": suspicious_count,
                     "corrections_applied": 0,
