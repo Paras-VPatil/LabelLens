@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { CheckCircle, SkipForward, X, Info, AlertTriangle } from 'lucide-react'
 import { Modal, Button, Badge, Tooltip } from '../components/ui'
 import { reviewService } from '../services'
+import { BASE_URL } from '../api/client'
 
 const SignalBar = ({ signal }) => {
   const pct = Math.round(signal.value * 100)
@@ -121,6 +122,20 @@ export default function RecordReviewDetails({ record, jobId, onClose, onAction }
                 )}
               </p>
             </div>
+
+            {/* Image Sample Preview (for image_zip datasets) */}
+            {record.image_url && (
+              <div className="border border-gray-200 rounded-lg p-3 bg-gray-50 flex flex-col items-center">
+                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500 self-start mb-2">
+                  Image Sample Preview
+                </p>
+                <img
+                  src={record.image_url.startsWith('http') ? record.image_url : `${BASE_URL}${record.image_url}`}
+                  alt={`Sample ${record.id}`}
+                  className="max-h-48 rounded border border-gray-200 object-contain bg-white"
+                />
+              </div>
+            )}
 
             {/* Labels comparison cards */}
             <div className="grid grid-cols-2 gap-4">

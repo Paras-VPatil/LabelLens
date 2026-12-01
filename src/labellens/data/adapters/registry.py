@@ -12,6 +12,7 @@ from labellens.data.adapters.json_adapter import JSONAdapter
 from labellens.data.adapters.parquet_adapter import ParquetAdapter
 from labellens.data.adapters.sqlite_adapter import SQLiteAdapter
 from labellens.data.adapters.text_adapter import TextAdapter
+from labellens.data.adapters.image_adapter import ImageFolderAdapter
 
 
 class AdapterRegistry:
@@ -24,6 +25,7 @@ class AdapterRegistry:
             ParquetAdapter(),
             SQLiteAdapter(),
             TextAdapter(),
+            ImageFolderAdapter(),
         ]
 
     def register_adapter(self, adapter: BaseDataAdapter):

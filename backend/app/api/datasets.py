@@ -10,7 +10,7 @@ Conforms to TASK 1 Contract:
 
 from typing import Optional, List, Union
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from backend.app.schemas.dataset import (
     DatasetResponse,
@@ -209,3 +209,22 @@ async def profile_target_column(dataset_id: str, target_column: str = Query(...,
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e),
         )
+
+
+@router.get(
+    "/{dataset_id}/images/{sample_index}",
+    summary="Get Image Sample Preview",
+    description="Serve original image bytes from an uploaded image_zip dataset for visual review.",
+)
+async def get_dataset_image(dataset_id: str, sample_index: int):
+    """Serve raw image bytes for a sample in an image archive dataset."""
+    dataset = dataset_service.get_dataset(dataset_id)
+    if not dataset:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Dataset '{dataset_id}' not found.")
+    try:
+        img_bytes, mime_type = dataset_service.get_image_bytes(dataset, sample_index)
+        return Response(content=img_bytes, media_type=mime_type)
+    except (ValueError, IndexError) as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to load image: {e}")

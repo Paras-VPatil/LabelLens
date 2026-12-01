@@ -443,22 +443,30 @@ def _build_queue_records(
     if needs_df:
         df_raw, target_col, classes_list = _load_lazy_df_context(job_id, results)
 
+    image_dataset_id = None
+    ds_id = results.get("dataset_id")
+    if ds_id:
+        ds_obj = dataset_service.get_dataset(ds_id)
+        if ds_obj and ds_obj.file_type == "image_zip":
+            image_dataset_id = ds_id
+
     records = []
     for r in raw_queue:
         rec_id = f"rec-{int(r.get('sample_index', 0))}"
         corr = corrections.get(rec_id)
         status_val = (corr.get("status") or corr.get("action") or "pending") if corr else "pending"
-        records.append(
-            _format_queue_record(
-                r=r,
-                status_val=status_val,
-                classes_list=classes_list,
-                oof_probs=oof_probs,
-                df_raw=df_raw,
-                target_col=target_col,
-                include_row_data=include_row_data,
-            )
+        rec_out = _format_queue_record(
+            r=r,
+            status_val=status_val,
+            classes_list=classes_list,
+            oof_probs=oof_probs,
+            df_raw=df_raw,
+            target_col=target_col,
+            include_row_data=include_row_data,
         )
+        if image_dataset_id is not None:
+            rec_out["image_url"] = f"/api/datasets/{image_dataset_id}/images/{rec_out['sample_index']}"
+        records.append(rec_out)
     return records
 
 

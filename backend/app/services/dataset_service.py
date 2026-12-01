@@ -5,6 +5,9 @@ Provides secure multi-format dataset ingestion, file-type sniffing, profiling, a
 
 import uuid
 import shutil
+import io
+import mimetypes
+import zipfile
 from collections import OrderedDict
 from pathlib import Path
 from typing import Optional, List, Tuple, Dict, Any
@@ -40,6 +43,7 @@ class DatasetService:
         ".sqlite": "sqlite",
         ".sqlite3": "sqlite",
         ".db": "sqlite",
+        ".zip": "image_zip",
     }
 
     def __init__(self):
@@ -75,6 +79,11 @@ class DatasetService:
         elif ext in [".sqlite", ".sqlite3", ".db"]:
             if not file_bytes.startswith(b"SQLite format 3\x00"):
                 raise DatasetSecurityError("Invalid SQLite file: missing 'SQLite format 3' magic header.")
+        elif ext == ".zip":
+            if header_4 != b"PK\x03\x04":
+                raise DatasetSecurityError("Invalid ZIP archive: missing 'PK' magic header.")
+            if not zipfile.is_zipfile(io.BytesIO(file_bytes)):
+                raise DatasetSecurityError("Uploaded ZIP archive is corrupted or invalid.")
         elif ext in [".csv", ".tsv", ".txt", ".data", ".json", ".jsonl", ".ndjson"]:
             # Text formats should not contain null bytes
             sample = file_bytes[:4096]
@@ -307,6 +316,20 @@ class DatasetService:
     def load_dataframe(self, dataset: DatasetModel) -> pd.DataFrame:
         """Load tabular DataFrame copy based on dataset model reference."""
         return self.get_dataframe_cached(dataset).copy()
+
+    def get_image_bytes(self, dataset: DatasetModel, sample_index: int) -> Tuple[bytes, str]:
+        """Read original image bytes and MIME type for an image_zip dataset row."""
+        if dataset.file_type != "image_zip":
+            raise ValueError("Dataset is not an image archive.")
+        df = self.get_dataframe_cached(dataset)
+        relpaths = df.attrs.get("image_relpaths") or []
+        if not (0 <= sample_index < len(relpaths)):
+            raise IndexError(f"Image index {sample_index} out of range.")
+        member_name = relpaths[sample_index]
+        with zipfile.ZipFile(dataset.file_path, "r") as zf:
+            raw = zf.read(member_name)
+        mime, _ = mimetypes.guess_type(member_name)
+        return raw, mime or "application/octet-stream"
 
 
     def profile_target_column(self, dataset: DatasetModel, target_column: str) -> Dict[str, Any]:

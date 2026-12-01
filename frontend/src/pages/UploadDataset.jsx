@@ -4,7 +4,7 @@ import { Upload, FileText, X, CheckCircle, AlertTriangle, ArrowRight, Settings2,
 import { Button, Card, Badge } from '../components/ui'
 import { datasetService, jobService } from '../services'
 
-const ACCEPTED_TYPES = ['.csv', '.parquet', '.pq', '.json', '.jsonl', '.ndjson', '.tsv', '.txt', '.sqlite', '.sqlite3', '.db']
+const ACCEPTED_TYPES = ['.csv', '.parquet', '.pq', '.json', '.jsonl', '.ndjson', '.tsv', '.txt', '.sqlite', '.sqlite3', '.db', '.zip']
 const MAX_SIZE_MB = 500
 
 const formatBytes = (bytes) => {
@@ -187,7 +187,7 @@ export default function UploadDataset() {
           <p className="text-sm font-medium text-gray-700">Drag and drop your dataset here</p>
           <p className="text-sm text-gray-500 mt-1">or <span className="text-primary-600 font-medium">browse to upload</span></p>
           <p className="text-xs text-gray-400 mt-3">
-            Supported formats: CSV, Parquet, JSON, JSONL, SQLite, TSV &nbsp;&bull;&nbsp; Max {MAX_SIZE_MB} MB
+            Supported formats: CSV, Parquet, JSON, JSONL, SQLite, TSV, Image .zip &nbsp;&bull;&nbsp; Max {MAX_SIZE_MB} MB
           </p>
         </div>
       )}

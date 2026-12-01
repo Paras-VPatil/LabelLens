@@ -24,6 +24,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+images = [
+    "pillow>=10.0.0",
+    "torch>=2.0.0",
+    "torchvision>=0.15.0",
+]
 dev = [
     "pytest>=7.4.0",
     "pytest-cov>=4.1.0",
