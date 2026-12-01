@@ -88,6 +88,105 @@ class ExpectedBenefitModel:
         self.last_p_wrong = p_wrong
         return p_wrong
 
+    def estimate_calibrated_p_wrong(
+        self,
+        signals_dict: Dict[str, np.ndarray],
+        y: np.ndarray,
+        oof_probs: np.ndarray,
+        method: str = "platt",
+        random_state: int = 42,
+    ) -> np.ndarray:
+        """Calibrate composite P(wrong_i) into true posterior error probabilities in [0, 1].
+
+        Fits out-of-fold Platt scaling (logistic regression) or isotonic regression
+        against confident-learning pseudo-error targets estimated strictly from OOF
+        probabilities and observed labels (without touching any test set or ground-truth mask).
+        Falls back cleanly to `estimate_p_wrong` when pseudo-targets contain < 2 classes.
+        """
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.isotonic import IsotonicRegression
+        from sklearn.model_selection import StratifiedKFold
+
+        raw_p = self.estimate_p_wrong(signals_dict=signals_dict)
+        y_arr = np.asarray(y, dtype=np.int64)
+        oof_arr = np.asarray(oof_probs, dtype=np.float64)
+        n_samples = len(y_arr)
+        n_classes = oof_arr.shape[1] if oof_arr.ndim == 2 else 1
+
+        if n_classes < 2 or len(raw_p) != n_samples or n_samples < 20:
+            return raw_p
+
+        # Build confident-learning pseudo-error indicators from OOF probabilities
+        thresholds = np.array([
+            float(np.mean(oof_arr[y_arr == c, c])) if np.any(y_arr == c) else (1.0 / n_classes)
+            for c in range(n_classes)
+        ])
+        pseudo_err = np.zeros(n_samples, dtype=np.int64)
+        for i in range(n_samples):
+            obs_c = int(y_arr[i])
+            if 0 <= obs_c < n_classes:
+                for k in range(n_classes):
+                    if k != obs_c and oof_arr[i, k] >= thresholds[k]:
+                        pseudo_err[i] = 1
+                        break
+
+        n_pos = int(np.sum(pseudo_err == 1))
+        n_neg = int(np.sum(pseudo_err == 0))
+        if n_pos < 5 or n_neg < 5:
+            return raw_p
+
+        # Stack available normalized signals as calibration features
+        sig_keys = ["signal_a", "signal_b", "signal_c", "signal_d", "signal_e"]
+        feat_cols = [
+            np.asarray(signals_dict[k], dtype=np.float64)
+            for k in sig_keys if k in signals_dict
+        ]
+        X_sig = np.column_stack(feat_cols) if feat_cols else raw_p.reshape(-1, 1)
+
+        n_splits = min(5, n_pos, n_neg)
+        skf = StratifiedKFold(n_splits=max(2, n_splits), shuffle=True, random_state=random_state)
+        calibrated = np.zeros(n_samples, dtype=np.float64)
+
+        for train_idx, val_idx in skf.split(X_sig, pseudo_err):
+            if method == "isotonic":
+                iso = IsotonicRegression(y_min=0.0, y_max=1.0, out_of_bounds="clip")
+                iso.fit(raw_p[train_idx], pseudo_err[train_idx])
+                calibrated[val_idx] = iso.predict(raw_p[val_idx])
+            else:
+                lr = LogisticRegression(C=1.0, max_iter=500, random_state=random_state)
+                lr.fit(X_sig[train_idx], pseudo_err[train_idx])
+                calibrated[val_idx] = lr.predict_proba(X_sig[val_idx])[:, 1]
+
+        calibrated = np.clip(np.nan_to_num(calibrated, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+        self.last_p_wrong = calibrated
+        return calibrated
+
+    @staticmethod
+    def compute_calibration_metrics(
+        p_wrong: np.ndarray,
+        true_error_mask: np.ndarray,
+        n_bins: int = 10,
+    ) -> Dict[str, float]:
+        """Compute Expected Calibration Error (ECE) and Brier score against ground-truth errors."""
+        from sklearn.metrics import brier_score_loss
+
+        y_true = np.asarray(true_error_mask, dtype=np.int64)
+        p_pred = np.clip(np.asarray(p_wrong, dtype=np.float64), 0.0, 1.0)
+        brier = float(brier_score_loss(y_true, p_pred))
+
+        bins = np.linspace(0.0, 1.0, n_bins + 1)
+        ece = 0.0
+        n = max(1, len(y_true))
+        for b in range(n_bins):
+            lo, hi = bins[b], bins[b + 1]
+            mask = (p_pred >= lo) & (p_pred <= hi if b == n_bins - 1 else p_pred < hi)
+            if np.any(mask):
+                acc_bin = float(np.mean(y_true[mask]))
+                conf_bin = float(np.mean(p_pred[mask]))
+                ece += (np.sum(mask) / n) * abs(acc_bin - conf_bin)
+
+        return {"brier_score": round(brier, 5), "ece": round(float(ece), 5)}
+
     def estimate_sample_importance(
         self,
         y: np.ndarray,
@@ -172,21 +271,21 @@ class ExpectedBenefitModel:
         signals_dict: Dict[str, np.ndarray],
         baseline_metrics: Optional[Dict[str, Any]] = None,
         weights: Optional[Dict[str, float]] = None,
+        calibrate_p_wrong: bool = False,
+        calibration_method: str = "platt",
     ) -> np.ndarray:
-        """Compute Expected Correction Benefit vector B_i = P(wrong_i) * Impact_i in [0, 1]^N.
-
-        Args:
-            X: Feature matrix of shape (N, D), or None.
-            y: Target label vector of shape (N,).
-            oof_probs: Out-of-fold predicted class probabilities of shape (N, K).
-            signals_dict: Dict containing Signals A, B, C, D arrays of shape (N,).
-            baseline_metrics: Optional baseline model performance metrics dictionary.
-            weights: Optional custom signal fusion weights.
-
-        Returns:
-            np.ndarray of shape (N,) containing Expected Benefit scores bounded in [0, 1].
-        """
-        p_wrong = self.estimate_p_wrong(signals_dict=signals_dict, weights=weights)
+        """Compute Expected Correction Benefit vector B_i = P(wrong_i) * Impact_i in [0, 1]^N."""
+        if calibrate_p_wrong:
+            if weights is not None:
+                self.weights = weights
+            p_wrong = self.estimate_calibrated_p_wrong(
+                signals_dict=signals_dict,
+                y=y,
+                oof_probs=oof_probs,
+                method=calibration_method,
+            )
+        else:
+            p_wrong = self.estimate_p_wrong(signals_dict=signals_dict, weights=weights)
         impact = self.estimate_sample_importance(
             y=y, oof_probs=oof_probs, X=X, baseline_metrics=baseline_metrics
         )

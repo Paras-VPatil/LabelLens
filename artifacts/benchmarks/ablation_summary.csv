@@ -1,0 +1,17 @@
+dataset,noise_type,variant,n_seeds,precision_mean,precision_ci95,recall_mean,recall_ci95,test_f1_mean,test_f1_ci95,f1_recovery_mean,f1_recovery_ci95
+Breast Cancer,instance_dependent,Equal Weights (A+B+C+D),20,0.9185,0.0209,0.4643,0.0106,0.9373,0.0155,-0.0047,0.0104
+Breast Cancer,instance_dependent,Equal Weights (All 5),20,0.9185,0.0209,0.4643,0.0106,0.9373,0.0155,-0.0047,0.0104
+Breast Cancer,instance_dependent,Tuned Weights (De-weight D),20,0.9391,0.0162,0.4747,0.0082,0.9281,0.0142,-0.0139,0.0103
+Breast Cancer,instance_dependent,Drop Signal A (No Uncertainty),20,0.9533,0.0132,0.4819,0.0067,0.9418,0.0168,-0.0002,0.0118
+Breast Cancer,instance_dependent,Drop Signal B (No Neighborhood),20,0.7598,0.0292,0.3841,0.0148,0.9378,0.0133,-0.0042,0.0083
+Breast Cancer,instance_dependent,Drop Signal C (No Ensemble),20,0.9543,0.0151,0.4824,0.0076,0.9359,0.013,-0.0061,0.0082
+Breast Cancer,instance_dependent,Drop Signal D (No Outlierness),20,0.9446,0.0176,0.4775,0.0089,0.9296,0.0144,-0.0124,0.0093
+Breast Cancer,instance_dependent,Drop Signal E (No Conflict),20,0.9326,0.0166,0.4714,0.0084,0.9331,0.0146,-0.0089,0.0097
+Wine,instance_dependent,Equal Weights (A+B+C+D),20,0.725,0.0653,0.3625,0.0326,0.9291,0.0204,0.0071,0.0133
+Wine,instance_dependent,Equal Weights (All 5),20,0.725,0.0653,0.3625,0.0326,0.9291,0.0204,0.0071,0.0133
+Wine,instance_dependent,Tuned Weights (De-weight D),20,0.7464,0.0646,0.3732,0.0323,0.9265,0.0219,0.0045,0.0145
+Wine,instance_dependent,Drop Signal A (No Uncertainty),20,0.7857,0.0642,0.3929,0.0321,0.9293,0.0231,0.0073,0.0134
+Wine,instance_dependent,Drop Signal B (No Neighborhood),20,0.5857,0.0514,0.2929,0.0257,0.9299,0.0224,0.0079,0.0115
+Wine,instance_dependent,Drop Signal C (No Ensemble),20,0.775,0.062,0.3875,0.031,0.9289,0.0231,0.0069,0.0143
+Wine,instance_dependent,Drop Signal D (No Outlierness),20,0.7643,0.0619,0.3821,0.0309,0.9223,0.0225,0.0003,0.0147
+Wine,instance_dependent,Drop Signal E (No Conflict),20,0.7429,0.0638,0.3714,0.0319,0.9289,0.0218,0.0069,0.0133

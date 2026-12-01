@@ -59,7 +59,9 @@ class DatasetValidateResponse(BaseModel):
     num_samples: int
     num_features: int
     task_type: str
-    target_distribution: Dict[str, int]
-    missing_cells: int
-    issues: List[str]
-    checked_at: str
+    num_classes: Optional[int] = None
+    target_distribution: Dict[str, int] = Field(default_factory=dict)
+    missing_cells: int = 0
+    issues: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    checked_at: Optional[str] = None

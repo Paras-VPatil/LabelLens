@@ -2,7 +2,7 @@
 Configuration schemas for LabelLens.
 """
 
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -22,7 +22,7 @@ class ModelConfig(BaseModel):
 class BaselineConfig(BaseModel):
     n_splits: int = 5
     random_state: int = 42
-    models: List[str] = Field(default_factory=lambda: ["lr", "rf", "xgb"])
+    models: List[Union[str, ModelConfig]] = Field(default_factory=lambda: ["lr", "rf", "xgb"])
     ensemble_method: str = "mean"
     model_configs: List[ModelConfig] = Field(default_factory=list)
 

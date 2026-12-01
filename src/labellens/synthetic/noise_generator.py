@@ -136,6 +136,212 @@ def create_corrupted_benchmark(
     return X_benchmark, y_clean, y_corrupted, error_mask, benchmark_metadata
 
 
+def _validate_noise_inputs(
+    X: np.ndarray,
+    y: np.ndarray,
+    noise_rate: float,
+    seed: int,
+) -> Tuple[int, int]:
+    """Validate common array, rate, and seed arguments for noise injection."""
+    if not isinstance(X, np.ndarray) or X.ndim != 2:
+        raise ValueError("X must be a 2D numpy array.")
+    if not isinstance(y, np.ndarray) or y.ndim != 1:
+        raise ValueError("y must be a 1D numpy array.")
+    if len(X) != len(y):
+        raise ValueError(f"X and y must have equal length, got len(X)={len(X)} and len(y)={len(y)}.")
+    N = len(y)
+    if N == 0:
+        raise ValueError("Dataset cannot be empty.")
+    if not np.issubdtype(y.dtype, np.integer):
+        raise ValueError("y.dtype must be an integer dtype.")
+    classes = np.unique(y)
+    C = len(classes)
+    if C < 2:
+        raise ValueError(f"Dataset must contain at least two classes, got {C}.")
+    if not np.array_equal(classes, np.arange(C)):
+        raise ValueError("Labels must be contiguous integers from 0 to C-1.")
+    if not isinstance(noise_rate, (float, int)) or not (0.0 < float(noise_rate) < 1.0):
+        raise ValueError(f"noise_rate must be strictly in (0, 1), got {noise_rate}.")
+    if not isinstance(seed, (int, np.integer)):
+        raise ValueError(f"seed must be a valid integer, got {type(seed)}.")
+    return N, C
+
+
+def inject_class_conditional_noise(
+    X: np.ndarray,
+    y: np.ndarray,
+    metadata: Dict[str, Any],
+    noise_rate: float,
+    seed: int,
+    transition_matrix: Union[np.ndarray, None] = None,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Generate asymmetric, class-conditional label noise.
+
+    Unlike uniform noise, class-conditional noise flips labels asymmetrically:
+    - Each source class c has an unequal error propensity (asymmetric rates).
+    - Target flip classes are weighted by feature-centroid similarity so
+      neighboring classes confuse more often than distant classes.
+    """
+    N, C = _validate_noise_inputs(X, y, noise_rate, seed)
+    rng = np.random.default_rng(int(seed))
+
+    X_benchmark = X.copy()
+    y_clean = y.copy()
+    y_corrupted = y.copy()
+
+    # Build normalized transition propensity matrix T[c, k] for c != k
+    if transition_matrix is not None:
+        T = np.asarray(transition_matrix, dtype=np.float64).copy()
+        if T.shape != (C, C):
+            raise ValueError(f"transition_matrix must have shape ({C}, {C}), got {T.shape}.")
+        np.fill_diagonal(T, 0.0)
+    else:
+        # Compute standardized feature centroids per class so adjacent classes confuse more often
+        col_std = np.std(X_benchmark, axis=0)
+        col_std[col_std < 1e-8] = 1.0
+        X_std = (X_benchmark - np.mean(X_benchmark, axis=0)) / col_std
+        centroids = np.vstack([np.mean(X_std[y_clean == c], axis=0) for c in range(C)])
+
+        T = np.zeros((C, C), dtype=np.float64)
+        for c in range(C):
+            # Asymmetric source propensity: tilt weight toward lower class indices or harder pairs
+            asym_source_weight = 1.6 if (c % 2 == 0) else 0.7
+            for k in range(C):
+                if k == c:
+                    continue
+                dist = float(np.linalg.norm(centroids[c] - centroids[k]))
+                similarity = np.exp(-dist / max(1.0, np.sqrt(X_benchmark.shape[1])))
+                T[c, k] = asym_source_weight * similarity
+
+    K = int(round(float(noise_rate) * N))
+    class_indices = {c: np.where(y_clean == c)[0] for c in range(C)}
+    row_weights = T.sum(axis=1)
+    # Per-sample flip probability proportional to its source class propensity
+    sample_weights = np.array([row_weights[int(lbl)] for lbl in y_clean], dtype=np.float64)
+    if sample_weights.sum() <= 0:
+        sample_weights = np.ones(N, dtype=np.float64)
+    sample_probs = sample_weights / sample_weights.sum()
+
+    selected = rng.choice(N, size=min(K, N), replace=False, p=sample_probs)
+    for idx in selected:
+        c = int(y_clean[idx])
+        target_weights = T[c].copy()
+        target_weights[c] = 0.0
+        if target_weights.sum() <= 0:
+            others = [k for k in range(C) if k != c]
+            y_corrupted[idx] = int(rng.choice(others))
+        else:
+            probs_k = target_weights / target_weights.sum()
+            y_corrupted[idx] = int(rng.choice(C, p=probs_k))
+
+    error_mask = y_corrupted != y_clean
+    dataset_name = metadata.get("dataset_name", "dataset") if isinstance(metadata, dict) else "dataset"
+    benchmark_metadata = {
+        "dataset_name": str(dataset_name),
+        "noise_type": "class_conditional",
+        "sample_count": int(N),
+        "feature_count": int(X.shape[1]),
+        "class_count": int(C),
+        "seed": int(seed),
+        "requested_noise_rate": float(noise_rate),
+        "achieved_noise_rate": float(error_mask.sum() / N),
+        "exact_corrupted_samples": int(error_mask.sum()),
+        "transition_weights": T.round(4).tolist(),
+        "artifact_version": f"labellens-v{__version__}",
+    }
+    return X_benchmark, y_clean, y_corrupted, error_mask, benchmark_metadata
+
+
+def inject_instance_dependent_noise(
+    X: np.ndarray,
+    y: np.ndarray,
+    metadata: Dict[str, Any],
+    noise_rate: float,
+    seed: int,
+    boundary_sharpness: float = 3.0,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Generate instance/boundary-dependent label noise.
+
+    Samples closer to the decision boundary (small margin between true class
+    probability and strongest competing class) receive much higher flip probability,
+    and flip to their strongest competing class. This mimics real annotator confusion
+    on ambiguous boundary cases.
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import StandardScaler
+
+    N, C = _validate_noise_inputs(X, y, noise_rate, seed)
+    rng = np.random.default_rng(int(seed))
+
+    X_benchmark = X.copy()
+    y_clean = y.copy()
+    y_corrupted = y.copy()
+
+    # Estimate decision-boundary margin using regularized linear model on clean features
+    X_scaled = StandardScaler().fit_transform(X_benchmark)
+    clf = LogisticRegression(C=1.0, max_iter=500, random_state=int(seed))
+    clf.fit(X_scaled, y_clean)
+    probs = clf.predict_proba(X_scaled)
+
+    # Margin = P(y_clean | x) - max_{k != y_clean} P(k | x)
+    margins = np.zeros(N, dtype=np.float64)
+    nearest_competitor = np.zeros(N, dtype=np.int64)
+    for i in range(N):
+        c = int(y_clean[i])
+        p_true = float(probs[i, c])
+        other_probs = probs[i].copy()
+        other_probs[c] = -1.0
+        comp = int(np.argmax(other_probs))
+        margins[i] = p_true - float(other_probs[comp])
+        nearest_competitor[i] = comp
+
+    # Lower margin => much higher corruption probability
+    raw_weights = np.exp(-float(boundary_sharpness) * np.clip(margins, -1.0, 1.0))
+    sample_probs = raw_weights / raw_weights.sum()
+
+    K = int(round(float(noise_rate) * N))
+    selected = rng.choice(N, size=min(K, N), replace=False, p=sample_probs)
+    for idx in selected:
+        y_corrupted[idx] = int(nearest_competitor[idx])
+
+    error_mask = y_corrupted != y_clean
+    dataset_name = metadata.get("dataset_name", "dataset") if isinstance(metadata, dict) else "dataset"
+    benchmark_metadata = {
+        "dataset_name": str(dataset_name),
+        "noise_type": "instance_dependent",
+        "sample_count": int(N),
+        "feature_count": int(X.shape[1]),
+        "class_count": int(C),
+        "seed": int(seed),
+        "requested_noise_rate": float(noise_rate),
+        "achieved_noise_rate": float(error_mask.sum() / N),
+        "exact_corrupted_samples": int(error_mask.sum()),
+        "mean_corrupted_margin": float(np.mean(margins[error_mask])) if error_mask.any() else 0.0,
+        "mean_clean_margin": float(np.mean(margins[~error_mask])) if (~error_mask).any() else 0.0,
+        "artifact_version": f"labellens-v{__version__}",
+    }
+    return X_benchmark, y_clean, y_corrupted, error_mask, benchmark_metadata
+
+
+def generate_corrupted_dataset(
+    X: np.ndarray,
+    y: np.ndarray,
+    metadata: Dict[str, Any],
+    noise_rate: float,
+    seed: int,
+    noise_type: str = "uniform",
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Dispatch helper across 'uniform', 'class_conditional', and 'instance_dependent' noise."""
+    ntype = noise_type.lower().strip()
+    if ntype == "uniform":
+        return create_corrupted_benchmark(X, y, metadata, noise_rate, seed)
+    if ntype in ("class_conditional", "asymmetric"):
+        return inject_class_conditional_noise(X, y, metadata, noise_rate, seed)
+    if ntype in ("instance_dependent", "boundary", "instance"):
+        return inject_instance_dependent_noise(X, y, metadata, noise_rate, seed)
+    raise ValueError(f"Unsupported noise_type '{noise_type}'. Choose 'uniform', 'class_conditional', or 'instance_dependent'.")
+
+
 class LabelNoiseInjector:
     """Injects controlled synthetic label noise into clean datasets."""
 
@@ -151,5 +357,23 @@ class LabelNoiseInjector:
         metadata = {"dataset_name": "synthetic"}
         _, _, y_corrupted, error_mask, _ = create_corrupted_benchmark(
             X_dummy, y, metadata, noise_rate, self.random_state
+        )
+        return y_corrupted, error_mask
+
+    def inject_class_conditional(
+        self, X: np.ndarray, y: np.ndarray, noise_rate: float
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Inject asymmetric class-conditional label noise."""
+        _, _, y_corrupted, error_mask, _ = inject_class_conditional_noise(
+            X, y, {"dataset_name": "synthetic"}, noise_rate, self.random_state
+        )
+        return y_corrupted, error_mask
+
+    def inject_instance_dependent(
+        self, X: np.ndarray, y: np.ndarray, noise_rate: float
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Inject instance/boundary-dependent label noise."""
+        _, _, y_corrupted, error_mask, _ = inject_instance_dependent_noise(
+            X, y, {"dataset_name": "synthetic"}, noise_rate, self.random_state
         )
         return y_corrupted, error_mask

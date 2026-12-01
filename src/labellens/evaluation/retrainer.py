@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import accuracy_score, f1_score, balanced_accuracy_score
-from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.metrics import accuracy_score, f1_score, balanced_accuracy_score, roc_auc_score
+from sklearn.model_selection import StratifiedKFold, cross_validate, cross_val_predict
 import xgboost as xgb
 
 
@@ -99,11 +99,24 @@ class DownstreamRetrainer:
         if X_test is not None and y_test_clean is not None:
             model.fit(X, y)
             preds = model.predict(X_test)
-            return {
+            auc_val = None
+            if hasattr(model, "predict_proba"):
+                try:
+                    probs = model.predict_proba(X_test)
+                    if probs.shape[1] == 2:
+                        auc_val = float(roc_auc_score(y_test_clean, probs[:, 1]))
+                    else:
+                        auc_val = float(roc_auc_score(y_test_clean, probs, multi_class="ovr", average="macro"))
+                except Exception:
+                    auc_val = None
+            res = {
                 "accuracy": float(accuracy_score(y_test_clean, preds)),
                 "f1_macro": float(f1_score(y_test_clean, preds, average="macro", zero_division=0)),
                 "balanced_acc": float(balanced_accuracy_score(y_test_clean, preds)),
             }
+            if auc_val is not None:
+                res["auc_roc"] = auc_val
+            return res
 
         # Stratified K-Fold cross-validation
         skf = StratifiedKFold(
@@ -115,12 +128,21 @@ class DownstreamRetrainer:
             "balanced_acc": "balanced_accuracy",
         }
         cv_results = cross_validate(model, X, y, cv=skf, scoring=scoring, n_jobs=self.n_jobs)
-
-        return {
+        res = {
             "accuracy": float(np.mean(cv_results["test_accuracy"])),
             "f1_macro": float(np.mean(cv_results["test_f1_macro"])),
             "balanced_acc": float(np.mean(cv_results["test_balanced_acc"])),
         }
+        if hasattr(model, "predict_proba"):
+            try:
+                oof_probs = cross_val_predict(model, X, y, cv=skf, method="predict_proba", n_jobs=self.n_jobs)
+                if oof_probs.shape[1] == 2:
+                    res["auc_roc"] = float(roc_auc_score(y, oof_probs[:, 1]))
+                else:
+                    res["auc_roc"] = float(roc_auc_score(y, oof_probs, multi_class="ovr", average="macro"))
+            except Exception:
+                pass
+        return res
 
     def evaluate_dataset(
         self,
