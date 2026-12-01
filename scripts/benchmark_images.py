@@ -53,7 +53,7 @@ def main():
     X, y = build_offline_image_dataset(n_per_class=60, seed=42)
     frames = []
     for noise_type in ("uniform", "instance_dependent"):
-        res = run_multi_seed_protocol(
+        _, summary_df = run_multi_seed_protocol(
             X_raw=X,
             y_clean=y,
             dataset_name="synthetic_images_zip",
@@ -65,24 +65,13 @@ def main():
             model_name="logistic_regression",
             n_random_draws=10,
         )
-        frames.append(res["summary"])
+        frames.append(summary_df)
     out_df = pd.concat(frames, ignore_index=True)
     out_path = Path("artifacts/results/image_benchmark_summary.csv")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_df.to_csv(out_path, index=False)
     print(f"Saved image benchmark -> {out_path}")
-    print(
-        out_df[
-            [
-                "noise_type",
-                "strategy",
-                "recall_at_k_mean",
-                "recall_at_k_ci95",
-                "f1_macro_mean",
-                "f1_recovery_mean",
-            ]
-        ].to_string(index=False)
-    )
+    print(out_df.to_string(index=False))
 
 
 if __name__ == "__main__":

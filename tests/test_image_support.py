@@ -16,7 +16,7 @@ from backend.app.main import app
 from labellens.data.adapters.image_adapter import ImageFolderAdapter
 from labellens.ingestion.loader import DataLoader
 from labellens.ingestion.preprocessor import DataPreprocessor
-from labellens.models.oof_estimator import OutOfFoldEstimator
+from labellens.baseline.oof_estimator import OutOfFoldEstimator
 from labellens.prioritization.priority_engine import PriorityRankingEngine
 from labellens.signals.signal_extractor import SignalExtractor
 
