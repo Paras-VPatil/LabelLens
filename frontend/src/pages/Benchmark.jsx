@@ -1,7 +1,8 @@
 import React, { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { TrendingUp, TrendingDown, Minus, BarChart2, Info } from 'lucide-react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer, Legend, BarChart, Bar } from 'recharts'
-import { Card, CardHeader, EmptyState, LoadingState, ErrorState, Tooltip } from '../components/ui'
+import { Card, CardHeader, Button, EmptyState, LoadingState, ErrorState, Tooltip } from '../components/ui'
 import { useBenchmark } from '../hooks/useCorrections'
 import { useJobs } from '../hooks/useJobs'
 
@@ -26,14 +27,15 @@ const MetricRow = ({ name, before, after, delta }) => {
 }
 
 export default function Benchmark() {
-  const { jobs } = useJobs()
+  const navigate = useNavigate()
+  const { jobs, loading: jobsLoading } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
   const completedJobs = jobList.filter((j) => j.status === 'completed').slice(0, 5)
   const [selectedJobId, setSelectedJobId] = useState('')
   const activeJob = completedJobs.find((j) => j.id === selectedJobId) || completedJobs[0]
   const { benchmark, loading, error } = useBenchmark(activeJob?.id)
 
-  if (loading && activeJob?.id) return <LoadingState message="Loading benchmark data..." />
+  if (jobsLoading || (loading && activeJob?.id)) return <LoadingState message="Loading benchmark data..." />
   if (error) return <ErrorState message={error} />
 
   if (!benchmark) {
@@ -114,8 +116,13 @@ export default function Benchmark() {
         />
         <div className="h-64">
           {budgetData.length === 0 ? (
-            <div className="h-full flex items-center justify-center text-sm text-gray-400">
-              No evaluated recovery curve available yet. Apply label corrections in the Review Queue first.
+            <div className="h-full flex flex-col items-center justify-center gap-3 text-sm text-gray-400">
+              <p>No evaluated recovery curve available yet. Apply label corrections in the Review Queue first.</p>
+              {activeJob?.id && (
+                <Button variant="secondary" size="sm" onClick={() => navigate(`/review/${activeJob.id}`)}>
+                  Go to Review Queue
+                </Button>
+              )}
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
@@ -142,7 +149,7 @@ export default function Benchmark() {
               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
               <XAxis dataKey="name" tick={{ fontSize: 11 }} />
               <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 12 }} />
-              <RechartsTooltip formatter={(v) => [`+${v}%`, 'Improvement']} />
+              <RechartsTooltip formatter={(v) => [`${v > 0 ? `+${v}` : v}%`, 'Improvement']} />
               <Bar dataKey="delta" fill="#6366f1" radius={[4, 4, 0, 0]} name="Improvement" />
             </BarChart>
           </ResponsiveContainer>

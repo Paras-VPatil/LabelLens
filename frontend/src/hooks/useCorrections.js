@@ -36,14 +36,24 @@ export const useCorrections = (jobId) => {
 
 export const useBenchmark = (jobId) => {
   const [benchmark, setBenchmark] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(Boolean(jobId))
   const [error, setError] = useState(null)
 
   useEffect(() => {
+    if (!jobId) {
+      setBenchmark(null)
+      setError(null)
+      setLoading(false)
+      return
+    }
+    let cancelled = false
+    setLoading(true)
+    setError(null)
     correctionService.getBenchmark(jobId)
-      .then(setBenchmark)
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false))
+      .then((res) => { if (!cancelled) setBenchmark(res) })
+      .catch((err) => { if (!cancelled) setError(err.message) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
   }, [jobId])
 
   return { benchmark, loading, error }

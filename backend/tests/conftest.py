@@ -18,8 +18,42 @@ if str(ROOT_DIR / "src") not in sys.path:
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+from backend.app.config import settings
+from backend.app.db.database import init_db
 from backend.app.main import app
 from backend.app.services.storage import storage
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolated_test_storage(tmp_path_factory):
+    """Isolate backend tests from live backend_storage/labellens.db and data/uploads."""
+    tmp_dir = tmp_path_factory.mktemp("labellens_test_db")
+    test_db = tmp_dir / "test_labellens.db"
+    test_artifacts = tmp_dir / "artifacts"
+    test_uploads = tmp_dir / "uploads"
+    test_artifacts.mkdir(parents=True, exist_ok=True)
+    test_uploads.mkdir(parents=True, exist_ok=True)
+
+    orig_db = storage._db_path
+    orig_artifacts = storage._artifacts_dir
+    orig_uploads = settings.UPLOAD_DIR
+
+    storage._db_path = test_db
+    storage._artifacts_dir = test_artifacts
+    settings.UPLOAD_DIR = test_uploads
+    storage._results_cache.clear()
+    storage._results_summary_cache.clear()
+    storage._benchmark_cache.clear()
+    storage._benchmark_baseline_cache.clear()
+    storage._job_arrays_cache.clear()
+    init_db(test_db)
+    storage._initialize_builtins()
+
+    yield
+
+    storage._db_path = orig_db
+    storage._artifacts_dir = orig_artifacts
+    settings.UPLOAD_DIR = orig_uploads
 
 
 @pytest.fixture(scope="session")
