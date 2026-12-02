@@ -1,18 +1,19 @@
 # 🔍 LabelLens: Adaptive Label-Error Detection & Prioritization Engine
 
-> **4-Week Pure Data Science Implementation & Empirical Validation Framework**  
+> **Adaptive Label-Error Detection, Benefit-Cost Prioritization & Empirical Validation Platform**  
 > **Team:** Sarthak · Paras · Samruddhi  
-> **Scope:** Pure Data Science (Algorithmic formulation, signal extraction, benefit-cost prioritization & empirical validation)
+> **Scope:** Python ML Library (`src/labellens/`), FastAPI Backend (`backend/`), React UI (`frontend/`), and Leakage-Free Multi-Seed Evaluation (`scripts/reproduce_all.py`)
 
 ---
 
 ## 📌 1. Project Overview
 
-Label errors in tabular datasets degrade model performance, mislead feature importance, and distort validation metrics. **LabelLens** is an end-to-end algorithmic framework that:
-1. **Detects** label errors across 4 complementary signal dimensions.
-2. **Prioritizes** candidates under human review budget constraints ($\text{Priority} = \frac{\text{Benefit}}{\text{Cost}}$).
-3. **Applies** versioned corrections ($D_0 \to D_{\text{fixed}}$) with complete auditability.
-4. **Validates** downstream metric recovery on controlled ground-truth corrupted benchmark suites ($5\%, 10\%, 20\%$ noise).
+Label errors in tabular datasets degrade model performance, mislead feature importance, and distort validation metrics. **LabelLens** is an end-to-end algorithmic framework and web application that:
+1. **Validates** input schemas and drops missing/placeholder labels transparently ([`docs/DATA_SPEC.md`](docs/DATA_SPEC.md)).
+2. **Detects** likely-wrong labels across **5 complementary signal dimensions (Signals A–E)**: Model Uncertainty (A), $k$-NN Neighborhood Disagreement (B), Ensemble Disagreement (C), Feature Outlierness (D), and Conflicting Duplicates (E).
+3. **Prioritizes** candidates under human review budget constraints ($\text{Priority} = \frac{\text{Expected Benefit}}{\text{Review Cost} + \epsilon}$). It ranks rows for human review and **does not** impute missing labels.
+4. **Applies** versioned corrections ($D_0 \to D_{\text{fixed}}$) with complete SQLite/JSON auditability.
+5. **Validates** downstream metric recovery under a **leakage-free held-out clean test protocol** (`src/labellens/evaluation/protocol.py`) across multiple seeds, 95% Student-$t$ confidence intervals, and baselines including `cleanlab` (Confident Learning).
 
 ---
 
@@ -108,13 +109,14 @@ LabelLens/
 │       │   ├── models.py
 │       │   └── oof_estimator.py
 │       │
-│       ├── signals/                 # [Week 2] Signal Extractors S_i in [0, 1]^N
+│       ├── signals/                 # Detection Signal Extractors S_i in [0, 1]^N
 │       │   ├── __init__.py
 │       │   ├── base.py
-│       │   ├── signal_a_uncertainty.py    # [Paras] Entropy, Margin, Confidence
-│       │   ├── signal_b_neighborhood.py   # [Sarthak] k-NN Neighbor Mismatch
-│       │   ├── signal_c_ensemble.py       # [Paras] Model Disagreement & Variance
-│       │   ├── signal_d_outlierness.py    # [Samruddhi] Isolation Forest & LOF
+│       │   ├── signal_a_uncertainty.py    # Entropy, Margin, Confidence
+│       │   ├── signal_b_neighborhood.py   # k-NN Neighbor Mismatch
+│       │   ├── signal_c_ensemble.py       # Model Disagreement & Variance
+│       │   ├── signal_d_outlierness.py    # Isolation Forest & LOF
+│       │   ├── signal_e_conflict.py       # Exact/Near-Duplicate Conflicting Labels
 │       │   └── signal_extractor.py        # Coordinator
 │       │
 │       ├── validation/              # [Week 2 - Samruddhi] Signal Benchmark Engine
@@ -166,22 +168,14 @@ pip install -e .
 
 ### Running Tests
 ```bash
-pytest tests/ -v
+pytest -q
 ```
 
-### Running Baseline Modeling & OOF Probability Engine (TASK-002)
+### One-Command Benchmark Reproduction
+Regenerates all multi-seed tables, ablations, calibration checks, and figures into `artifacts/results/` and `artifacts/figures/`:
 ```bash
-python scripts/run_baseline.py
-```
-
-### Running Detection Signals A & C Extraction (TASK-003)
-```bash
-python scripts/run_signals.py
-```
-
-### Running Expected Correction Benefit Model (TASK 3.1)
-```bash
-python scripts/benchmark_benefit.py
+python -u scripts/reproduce_all.py          # Full multi-seed suite (20 seeds for BC/Wine/Iris, 10 for Adult/Digits)
+python -u scripts/reproduce_all.py --quick  # Fast smoke reproduction (2 seeds)
 ```
 
 ### Running the End-to-End Pipeline
@@ -204,64 +198,30 @@ print(results["ranked_queue"].head(10))
 
 ---
 
-## 🤝 5. Weekly Integration Contracts
-Each week concludes with an interface synchronization session to verify numpy/pandas array shapes, column nomenclature, and serialization schemas before downstream consumption.
+## 📊 5. Leakage-Free Multi-Seed Evaluation (10% Noise, 10% Review Budget)
+
+> **Note:** Earlier single-seed (`seed=42`) tables from initial development evaluated cross-validation without a clean test holdout and have been retired. All numbers below come from [`src/labellens/evaluation/protocol.py`](src/labellens/evaluation/protocol.py): stratified **70/30 clean test holdout**, noise injected **only into training data**, **20 seeds** (10 seeds for `Adult (1500 sub)` and `Digits`), 20-draw random baseline averaging, and **95% Student-$t$ confidence intervals** (`artifacts/results/protocol_summary_10pct.csv`).
+
+### Recall@10% & Held-Out Test F1-Macro (`instance_dependent` 10% Noise, 10% Budget)
+
+| Dataset | Seeds | Random Recall@10% | **LabelLens Recall@10%** | Cleanlab Recall@10% | Neighbor-Only Recall@10% | **LabelLens F1-Macro** | Cleanlab F1-Macro | Oracle F1-Macro |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Breast Cancer** | 20 | 0.1001 ± 0.0055 | **0.7800 ± 0.0239** | 0.8162 ± 0.0191 | 0.8075 ± 0.0178 | **0.9654 ± 0.0066** | 0.9700 ± 0.0060 | 0.9724 ± 0.0060 |
+| **Wine** | 20 | 0.1029 ± 0.0113 | **0.6667 ± 0.0537** | 0.8542 ± 0.0332 | 0.8458 ± 0.0317 | **0.9732 ± 0.0075** | 0.9855 ± 0.0076 | 0.9861 ± 0.0068 |
+| **Iris** | 20 | 0.0960 ± 0.0122 | **0.5950 ± 0.0687** | 0.7250 ± 0.0426 | 0.7250 ± 0.0452 | **0.9474 ± 0.0191** | 0.9542 ± 0.0178 | 0.9599 ± 0.0165 |
+| **Adult (1500 sub)** | 10 | 0.1037 ± 0.0039 | **0.2771 ± 0.0258** | 0.2943 ± 0.0300 | 0.2886 ± 0.0238 | **0.7541 ± 0.0148** | 0.7625 ± 0.0149 | 0.7571 ± 0.0143 |
+| **Digits** | 10 | 0.1002 ± 0.0040 | **0.7079 ± 0.0274** | 0.8579 ± 0.0143 | 0.8754 ± 0.0197 | **0.9488 ± 0.0055** | 0.9596 ± 0.0035 | 0.9697 ± 0.0041 |
+
+> **Honest Takeaways:**
+> - Under equal `0.25` fusion weights, LabelLens substantially outperforms random review across every dataset, but trails `cleanlab` and `neighborhood_only` (Signal B) on Recall@10% because `outlier_only` (Signal D) and `ensemble_only` (Signal C) dilute the score on clean in-distribution flips.
+> - **Ablation (`artifacts/results/ablation_and_weights.csv`, 20 seeds, `instance_dependent` 10% noise, 10% budget):** Dropping Signal B drops Recall@10% from `0.7800` -> `0.6425 ± 0.0294` on Breast Cancer and `0.6667` -> `0.4250 ± 0.0692` on Wine; dropping Signal D raises Recall@10% to `0.7937 ± 0.0237` (Breast Cancer) and `0.7417 ± 0.0505` (Wine). Using `configs/default_config.yaml` weights (`0.30/0.30/0.25/0.15`) improves Recall@10% to `0.7962 ± 0.0241` (Breast Cancer) and `0.7125 ± 0.0586` (Wine), and dev-split tuned weights reach `0.8037 ± 0.0225` on Breast Cancer.
 
 ---
 
-## 🏁 6. Final 4-Week Acceptance Checklist & Verification
+## 🛠️ 6. Supported Modalities & Verification
 
-```text
-╔════════════════════════════════════════════╗
-║        LABELLENS FINAL CHECKLIST           ║
-╚════════════════════════════════════════════╝
+- **Tabular Datasets (`.csv`, `.tsv`, `.parquet`, `.json`, `.jsonl`, `.sqlite`/`.db`, `.txt`):** Full production support with schema & missing-label validation (`src/labellens/validation/data_compatibility.py`, [`docs/DATA_SPEC.md`](docs/DATA_SPEC.md)), 5 detection signals (`A` Uncertainty, `B` Neighborhood, `C` Ensemble, `D` Outlierness, `E` Conflicting Duplicates), FastAPI backend, and React UI.
+- **Image Archives (`.zip` class folders / `labels.csv`, experimental):** `ImageFolderAdapter` (`src/labellens/data/adapters/image_adapter.py`) with offline Pillow+NumPy visual features (optional `labellens[images]` `torch`/`torchvision` extra), visual thumbnail previews in the Review Queue, end-to-end tests (`tests/test_image_support.py`), and a 5-seed offline synthetic benchmark (`artifacts/results/image_benchmark_summary.csv`).
+- **Automated Test Suite:** `173/173` tests passing (`pytest -q`, spanning core ML pipeline, signals A–E, data compatibility, audit kit, image `.zip` support, and FastAPI backend endpoints) + `npm --prefix frontend run build` passing (`USE_MOCK=false`, mock layer stripped from production bundle).
 
-WEEK 1 — FOUNDATION
-[✓] Raw datasets ingested (Breast Cancer, Wine, Adult)
-[✓] Ingestion & Data Profiling
-[✓] Tabular Preprocessing (Scaling, Imputation, One-Hot Encoding)
-[✓] Strict Data Contracts (1D labels, 2D continuous feature matrices)
-[✓] Baseline models (Logistic Regression, Random Forest, XGBoost)
-[✓] 5-Fold Stratified Out-of-Fold (OOF) Probabilities (rows sum to 1.0)
-
-WEEK 2 — DETECTION SIGNALS
-[✓] Signal A: Model Uncertainty (Shannon Entropy, Margin Confidence, Raw Confidence)
-[✓] Signal B: Neighborhood Disagreement (k-NN feature-space label disagreement)
-[✓] Signal C: Ensemble Disagreement (Model prediction consensus variance)
-[✓] Signal D: Geometric Outlierness (Isolation Forest & Local Outlier Factor)
-[✓] Signal Validation (Precision@K, Recall@K, ROC-AUC)
-[✓] Strict Ground-Truth Non-Leakage Guarantee
-
-WEEK 3 — SCORING & PRIORITIZATION
-[✓] Expected Correction Benefit Model (B_i = P(wrong) * Impact)
-[✓] Review Cost Estimation (Ambiguity & Class Complexity distance metric)
-[✓] Linear Score Fusion (ErrorScore = w_A*A + w_B*B + w_C*C + w_D*D)
-[✓] Priority Ranking Engine (Priority = Benefit / (Cost + epsilon))
-[✓] Top-K Review Queue Extraction
-[✓] End-to-End Week 3 Integration Tests (569, 178, 32561 rows)
-
-WEEK 4 — PROOF & DOWNSTREAM RECOVERY
-[✓] Dataset Correction Engine & Immutable Version Manager (D_0 -> D_fixed)
-[✓] Full Audit Logging with sample-level traceability
-[✓] Multi-Model Downstream Retraining (LR, RF, XGBoost)
-[✓] Before vs After Metric Deltas (Delta F1, Delta Accuracy, Delta BalancedAcc)
-[✓] Priority vs Random Review Benchmark (5%, 10%, 20% budgets)
-[✓] Multi-Noise Experiments (5%, 10%, 20% synthetic noise)
-[✓] Empirical Recovery Curves generated & saved to artifacts/benchmarks/
-[✓] Complete Test Suite Passing (119/119 tests, 0 failures)
-[✓] Closed-Loop Pipeline Acceptance Validated (test_full_pipeline.py)
-```
-
----
-
-## 📊 7. Empirical Recovery Proof Summary
-
-| Dataset | Noise Level | Review Budget | Baseline F1 | Random Review F1 | **LabelLens (Priority) F1** | **F1 Gain ($\Delta$)** | Errors Found (LabelLens vs Random) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Breast Cancer** | 5% | 5% | 0.8901 | 0.9026 | **0.9345** | **+0.0319** | **20** vs 1 |
-| **Breast Cancer** | 5% | 10% | 0.8901 | 0.8952 | **0.9484** | **+0.0532** | **28 (100%)** vs 2 |
-| **Breast Cancer** | 10% | 10% | 0.8467 | 0.8574 | **0.9329** | **+0.0755** | **46** vs 8 |
-| **Breast Cancer** | 20% | 20% | 0.7483 | 0.7761 | **0.9341** | **+0.1581** | **95 (83.3%)** vs 21 |
-| **Wine** | 10% | 10% | 0.8305 | 0.8305 | **0.9400** | **+0.1095** | **15** vs 0 |
-| **Wine** | 20% | 20% | 0.7509 | 0.7595 | **0.9170** | **+0.1574** | **29 (80.6%)** vs 6 |
 

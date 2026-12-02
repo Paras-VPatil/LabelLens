@@ -1,5 +1,7 @@
 # LabelLens: Launch Gaps & Task-wise Roadmap
 
+> **Status Note (Updated Dec 2026):** This document is an archived historical code review from 3 Nov 2026. Since then, all "fake numbers" in `/benchmark` and `/results` have been replaced with real cross-validated retraining and OOF/Confident-Learning metrics (`backend/tests/test_no_fabricated_metrics.py`), state moved from `state.json` to SQLite (WAL) + `.npz` arrays, target confirmation UI and Signal E (Conflicting Duplicates) were added, and the evaluation was upgraded to a leakage-free 20-seed protocol (`src/labellens/evaluation/protocol.py`, `scripts/reproduce_all.py`). Remaining product items such as multi-user authentication/login and real-world human audit scoring remain open for public SaaS deployment.
+
 *Based on a code review of LabelLens-main (backend, frontend, core library, tests, configs). Prepared 3 Nov 2026.*
 
 ## 1. Where the project stands today
