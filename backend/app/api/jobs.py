@@ -316,9 +316,9 @@ def _resolve_raw_record_meta(r: dict, classes_list: list, oof_probs: Any = None)
         pred_label = str(pred_label)
 
     is_mismatch = bool(actual_label and pred_label and actual_label != pred_label)
-    if p_score >= 0.65 or (e_score >= 0.65 and is_mismatch):
+    if is_mismatch and (p_score >= 0.50 or e_score >= 0.50):
         priority_level = "high"
-    elif p_score >= 0.35 or e_score >= 0.40:
+    elif is_mismatch or p_score >= 0.35 or e_score >= 0.40:
         priority_level = "medium"
     else:
         priority_level = "low"

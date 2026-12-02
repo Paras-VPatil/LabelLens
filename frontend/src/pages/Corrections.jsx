@@ -8,7 +8,7 @@ import { correctionService } from '../services'
 export default function Corrections() {
   const { jobs } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
-  const completedJobs = jobList.filter((j) => j.status === 'completed')
+  const completedJobs = jobList.filter((j) => j.status === 'completed').slice(0, 5)
 
   const [selectedJobId, setSelectedJobId] = useState('')
   // Map of job_id -> correction count from summary endpoint

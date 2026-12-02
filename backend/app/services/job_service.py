@@ -400,9 +400,9 @@ class JobService:
                 p_val = float(p_sc)
                 e_val = float(e_sc)
                 is_mismatch = bool(act and pred and act != pred)
-                if p_val >= 0.65 or (e_val >= 0.65 and is_mismatch):
+                if is_mismatch and (p_val >= 0.50 or e_val >= 0.50):
                     priority_levels.append("high")
-                elif p_val >= 0.35 or e_val >= 0.40:
+                elif is_mismatch or p_val >= 0.35 or e_val >= 0.40:
                     priority_levels.append("medium")
                 else:
                     priority_levels.append("low")

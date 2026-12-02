@@ -403,9 +403,9 @@ class StorageManager:
                     act = str(act)
                 pred = str(r.get("predicted_label") or r.get("suggested_label") or act)
                 is_mismatch = bool(act and pred and act != pred)
-                if p_score >= 0.65 or (e_score >= 0.65 and is_mismatch):
+                if is_mismatch and (p_score >= 0.50 or e_score >= 0.50):
                     high_count += 1
-                elif p_score >= 0.35 or e_score >= 0.40:
+                elif is_mismatch or p_score >= 0.35 or e_score >= 0.40:
                     med_count += 1
                 else:
                     low_count += 1

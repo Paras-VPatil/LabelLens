@@ -28,7 +28,7 @@ const MetricRow = ({ name, before, after, delta }) => {
 export default function Benchmark() {
   const { jobs } = useJobs()
   const jobList = Array.isArray(jobs) ? jobs : (jobs?.jobs || [])
-  const completedJobs = jobList.filter((j) => j.status === 'completed')
+  const completedJobs = jobList.filter((j) => j.status === 'completed').slice(0, 5)
   const [selectedJobId, setSelectedJobId] = useState('')
   const activeJob = completedJobs.find((j) => j.id === selectedJobId) || completedJobs[0]
   const { benchmark, loading, error } = useBenchmark(activeJob?.id)

@@ -45,6 +45,11 @@ def test_full_ui_api_workflow(client):
     assert "row_data" in first_rec and len(first_rec["row_data"]) > 0
     assert first_rec["current_label"] == first_rec["observed_label"]
 
+    # High-priority records must always have actual_label != predicted_label
+    q_high = client.get(f"/api/jobs/{job.id}/review-queue", params={"priority": "high", "pageSize": 20}).json()
+    for hr in q_high["records"]:
+        assert hr["actual_label"] != hr["predicted_label"]
+
     # 3. Single record detail endpoint returns matching shape
     detail_res = client.get(f"/api/jobs/{job.id}/records/{first_rec['id']}")
     assert detail_res.status_code == 200
